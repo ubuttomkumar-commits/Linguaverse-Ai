@@ -1,0 +1,92 @@
+{
+  "customGames": {},
+  "gameOverrides": {},
+  "gameSessions": {
+    "gs_1fae3078f52592c2": {
+      "id": "gs_1fae3078f52592c2",
+      "userId": "usr_2b86d81cf77cb2",
+      "gameId": "game_vocab_quest",
+      "realmId": "word_island",
+      "skill": "vocabulary",
+      "status": "completed",
+      "startedAt": "2026-11-28T19:14:32.476Z",
+      "completedAt": "2026-11-28T19:14:35.445Z",
+      "elapsedMs": 2969,
+      "correctCount": 4,
+      "totalQuestions": 4,
+      "accuracyPercent": 100,
+      "passed": true,
+      "starsEarned": 3,
+      "serverVerifiedXp": 50,
+      "antiCheatFlags": [],
+      "answers": [
+        {
+          "questionId": "vq_1",
+          "response": "make"
+        },
+        {
+          "questionId": "vq_2",
+          "response": "behind"
+        },
+        {
+          "questionId": "vq_3",
+          "response": "keep"
+        },
+        {
+          "questionId": "vq_4",
+          "response": "concise"
+        }
+      ]
+    }
+  },
+  "realmProgress": {
+    "usr_2b86d81cf77cb2": {
+      "word_island": {
+        "realmId": "word_island",
+        "missionsCompleted": 1,
+        "bestAccuracyPercent": 100,
+        "starsEarned": 3,
+        "unlocked": true,
+        "lastVisitedAt": "2026-11-28T19:14:35.445Z"
+      },
+      "knowledge_castle": {
+        "realmId": "knowledge_castle",
+        "missionsCompleted": 0,
+        "bestAccuracyPercent": 0,
+        "starsEarned": 0,
+        "unlocked": true,
+        "lastVisitedAt": "2026-11-28T19:14:43.032Z"
+      }
+    }
+  },
+  "contentSources": {
+    "src_lv_original_curriculum": {
+      "id": "src_lv_original_curriculum",
+      "name": "LINGUAVERSE AI Original Editorial Studio",
+      "sourceType": "original",
+      "sourceUrl": "https://linguaverse.ai/editorial-curriculum",
+      "licenseName": "LINGUAVERSE Proprietary Original Content",
+      "attributionText": "Authored in-house by the LINGUAVERSE AI Pedagogy Team.",
+      "enabled": true,
+      "lastCheckedAt": null,
+      "createdBy": "system",
+      "createdAt": "2026-11-28T19:11:59.229Z",
+      "updatedAt": "2026-11-28T19:11:59.229Z"
+    },
+    "src_open_cefr_public_domain": {
+      "id": "src_open_cefr_public_domain",
+      "name": "Public Domain Graded Reading Classics (Project Gutenberg)",
+      "sourceType": "public_domain",
+      "sourceUrl": "https://www.gutenberg.org/",
+      "licenseName": "Public Domain (US/Global Expired Copyright)",
+      "attributionText": "Adapted from verified public-domain works via Project Gutenberg.",
+      "enabled": true,
+      "lastCheckedAt": null,
+      "createdBy": "system",
+      "createdAt": "2026-11-28T19:11:59.229Z",
+      "updatedAt": "2026-11-28T19:11:59.229Z"
+    }
+  },
+  "pipelineItems": {},
+  "pipelineRevisions": []
+}

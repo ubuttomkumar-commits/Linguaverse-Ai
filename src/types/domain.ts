@@ -110,6 +110,10 @@ export type AdminRole =
   | 'learner'
   | 'moderator'
   | 'content_manager'
+  | 'learning_manager'
+  | 'support_agent'
+  | 'finance_manager'
+  | 'compliance_auditor'
   | 'ai_ops'
   | 'admin'
   | 'super_admin';
@@ -133,11 +137,18 @@ export interface UserAccount {
   createdAt: string;
 }
 
+export type EmailDeliveryStatus = 'sent' | 'provider_not_configured' | 'delivery_failed';
+
 export interface EmailOtpDeliveryInfo {
   email: string;
   expiresAt: string;
   resendAvailableAt: string;
   deliveryMode: 'email_provider' | 'local_dev_preview';
+  delivered?: boolean;
+  deliveryStatus?: EmailDeliveryStatus;
+  provider?: 'resend' | 'brevo' | 'none';
+  hourlyRemaining?: number;
+  deliveryError?: string;
   /** Populated ONLY in unconfigured local development when no email provider API key is present */
   devPreviewOtp?: string;
 }
@@ -882,8 +893,12 @@ export type AdminPermission =
   | 'overview:read'
   | 'users:manage'
   | 'curriculum:write'
+  | 'games:manage'
+  | 'pipeline:manage'
   | 'ai_ops:read'
   | 'mistakes:review'
+  | 'finance:read'
+  | 'compliance:audit'
   | 'audit:read'
   | 'rbac:manage';
 
@@ -916,6 +931,9 @@ export interface AiTelemetryEvent {
 
 export type AuditResourceType =
   | 'curriculum'
+  | 'learning_game'
+  | 'content_source'
+  | 'content_pipeline_item'
   | 'mistake_review'
   | 'privacy_consent'
   | 'data_export'

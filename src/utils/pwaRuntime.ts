@@ -5,6 +5,28 @@
  */
 
 const SW_UPDATE_MIN_INTERVAL_MS = 5 * 60 * 1000;
+export const APP_SW_CACHE_VERSION = '2026-11-30-v5-prd90-games';
+const SW_VERSION_STORAGE_KEY = 'lv_sw_cache_version_v1';
+const SW_RELOAD_GUARD_KEY = 'lv_sw_reloaded_version_v1';
+
+async function runStartupCacheBustCheck(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const previousVersion = window.localStorage?.getItem(SW_VERSION_STORAGE_KEY);
+    if (previousVersion !== APP_SW_CACHE_VERSION) {
+      if ('caches' in window) {
+        const keys = await window.caches.keys();
+        const staleKeys = keys.filter(
+          (k) => !k.endsWith('-v5')
+        );
+        await Promise.all(staleKeys.map((k) => window.caches.delete(k)));
+      }
+      window.localStorage?.setItem(SW_VERSION_STORAGE_KEY, APP_SW_CACHE_VERSION);
+    }
+  } catch {
+    // Non-blocking in restricted storage contexts
+  }
+}
 
 export function registerLinguaVerseServiceWorker(): void {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
@@ -12,10 +34,31 @@ export function registerLinguaVerseServiceWorker(): void {
   if (!import.meta.env.PROD) return;
 
   const runRegistration = () => {
+    void runStartupCacheBustCheck();
+
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloading) return;
+      try {
+        if (window.sessionStorage?.getItem(SW_RELOAD_GUARD_KEY) === APP_SW_CACHE_VERSION) {
+          return;
+        }
+        window.sessionStorage?.setItem(SW_RELOAD_GUARD_KEY, APP_SW_CACHE_VERSION);
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+      reloading = true;
+      window.location.reload();
+    });
+
     navigator.serviceWorker
-      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      .register(`/sw.js?v=${encodeURIComponent(APP_SW_CACHE_VERSION)}`, {
+        scope: '/',
+        updateViaCache: 'none',
+      })
       .then((registration) => {
         let lastUpdateCheck = Date.now();
+        void registration.update().catch(() => {});
 
         const promptSkipWaiting = (worker: ServiceWorker | null) => {
           if (!worker) return;

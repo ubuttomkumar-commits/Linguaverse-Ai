@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   BookMarked,
   CheckCircle2,
+  Languages,
   Loader2,
   PenTool,
   Play,
@@ -13,6 +15,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { LearnerShell } from '../../components/layout/LearnerShell';
+import { BanglaBridgeLabPanel } from '../../components/labs/BanglaBridgeLabPanel';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
   SHADOWING_PHRASE_LIBRARY,
@@ -32,11 +35,29 @@ import {
   saveWritingDiaryRewrite,
 } from '../../services/prd61Api';
 
-type LabTabId = 'writing' | 'shadowing' | 'human_bridge';
+type LabTabId = 'writing' | 'bangla_bridge' | 'shadowing' | 'human_bridge';
+
+const VALID_LAB_TABS = new Set<LabTabId>(['writing', 'bangla_bridge', 'shadowing', 'human_bridge']);
 
 export function WritingAndLabsPage() {
   const { lang } = useLanguage();
-  const [activeTab, setActiveTab] = useState<LabTabId>('writing');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab') as LabTabId | null;
+  const [activeTab, setActiveTab] = useState<LabTabId>(
+    initialTab && VALID_LAB_TABS.has(initialTab) ? initialTab : 'writing'
+  );
+
+  useEffect(() => {
+    const param = searchParams.get('tab') as LabTabId | null;
+    if (param && VALID_LAB_TABS.has(param) && param !== activeTab) {
+      setActiveTab(param);
+    }
+  }, [searchParams, activeTab]);
+
+  const handleSelectTab = (tabId: LabTabId) => {
+    setActiveTab(tabId);
+    setSearchParams({ tab: tabId }, { replace: true });
+  };
 
   // Writing Intelligence & Language Diary State
   const [writingMode, setWritingMode] = useState<WritingModeId>('daily_diary');
@@ -194,14 +215,20 @@ export function WritingAndLabsPage() {
       }
     >
       <div className="space-y-6">
-        {/* 3-Tab Switcher */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" role="tablist" aria-label="Advanced Learning Labs">
+        {/* 4-Tab Switcher */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" role="tablist" aria-label="Advanced Learning Labs">
           {[
             {
               id: 'writing' as LabTabId,
               labelEn: 'Writing & Language Diary',
               labelBn: 'রাইটিং ও ভাষা ডায়েরি',
               icon: PenTool,
+            },
+            {
+              id: 'bangla_bridge' as LabTabId,
+              labelEn: 'Bangla-to-English Bridge',
+              labelBn: 'বাংলা-টু-ইংরেজি ব্রিজ',
+              icon: Languages,
             },
             {
               id: 'shadowing' as LabTabId,
@@ -223,20 +250,24 @@ export function WritingAndLabsPage() {
                 key={tab.id}
                 type="button"
                 role="tab"
+                data-testid={`lab-tab-${tab.id}`}
                 aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => handleSelectTab(tab.id)}
                 className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-sm font-semibold transition-all cursor-pointer ${
                   active
                     ? 'border-cyan-400/50 bg-[linear-gradient(135deg,rgba(0,217,255,0.14),rgba(124,58,237,0.14))] text-white'
                     : 'border-slate-800 bg-[#0A1334]/80 text-slate-300 hover:border-slate-700 hover:text-white'
                 }`}
               >
-                <Icon className="h-4 w-4 text-[#00D9FF]" aria-hidden="true" />
+                <Icon className="h-4 w-4 shrink-0 text-[#00D9FF]" aria-hidden="true" />
                 <span>{lang === 'bn' ? tab.labelBn : tab.labelEn}</span>
               </button>
             );
           })}
         </div>
+
+        {/* TAB: Bangla-to-English Learning Bridge (PRD v6.1 §31 & v9.0 §5.8) */}
+        {activeTab === 'bangla_bridge' && <BanglaBridgeLabPanel />}
 
         {/* TAB 1: Writing Intelligence & Language Diary (PRD §23.2 & §26) */}
         {activeTab === 'writing' && (

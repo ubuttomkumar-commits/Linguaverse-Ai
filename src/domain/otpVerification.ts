@@ -1,13 +1,18 @@
 /**
- * Pure Email Verification OTP Domain Logic (PRD v5.0)
- * - Cryptographically random 6-digit numeric OTP
- * - SHA-256 salted hashing via Web Crypto API (works in Browser, Node 22, and Cloudflare Workers)
- * - 10-minute expiry, max 5 failed attempts, 60-second resend cooldown
+ * Pure Email & Password-Recovery OTP Domain Logic
+ * - Cryptographically uniform 6-digit numeric OTP (rejection sampling via Web Crypto API)
+ * - Purpose-scoped SHA-256 hashing (email_verification vs password_reset cannot cross-verify)
+ * - Constant-time hex hash comparison
+ * - Strict 5-minute expiry, max 5 failed attempts, 60-second resend cooldown, max 5 sends/hour/email
  */
 
-export const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
+export const OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
 export const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 export const OTP_MAX_ATTEMPTS = 5;
+export const OTP_MAX_SENDS_PER_HOUR = 5;
+export const OTP_HOURLY_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+
+export type OtpPurpose = 'email_verification' | 'password_reset';
 
 export interface StoredOtpTokenRecord {
   id: string;
@@ -19,21 +24,39 @@ export interface StoredOtpTokenRecord {
   consumedAt?: string;
   createdAt: string;
   resendAvailableAt: string;
+  purpose?: OtpPurpose;
 }
 
+const UINT32_MAX_UNBIASED_OTP = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000;
+
+/**
+ * Generates a cryptographically secure, uniformly distributed 6-digit numeric OTP
+ * using rejection sampling to avoid modulo bias.
+ */
 export function generateSixDigitOtp(): string {
-  const buf = new Uint32Array(1);
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(buf);
-    const num = buf[0] % 1_000_000;
-    return num.toString().padStart(6, '0');
+    const buf = new Uint32Array(1);
+    while (true) {
+      crypto.getRandomValues(buf);
+      if (buf[0] < UINT32_MAX_UNBIASED_OTP) {
+        return (buf[0] % 1_000_000).toString().padStart(6, '0');
+      }
+    }
   }
   const fallback = Math.floor(Math.random() * 1_000_000);
   return fallback.toString().padStart(6, '0');
 }
 
-export async function hashOtpCode(email: string, code: string): Promise<string> {
-  const normalized = `${email.trim().toLowerCase()}::${code.trim()}::lv_otp_v5`;
+function resolveOtpDomainTag(purpose: OtpPurpose): string {
+  return purpose === 'password_reset' ? 'lv_pw_reset_otp_v1' : 'lv_otp_v5';
+}
+
+export async function hashOtpCode(
+  email: string,
+  code: string,
+  purpose: OtpPurpose = 'email_verification'
+): Promise<string> {
+  const normalized = `${email.trim().toLowerCase()}::${code.trim()}::${resolveOtpDomainTag(purpose)}`;
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     const encoded = new TextEncoder().encode(normalized);
     const digest = await crypto.subtle.digest('SHA-256', encoded);
@@ -47,6 +70,20 @@ export async function hashOtpCode(email: string, code: string): Promise<string> 
     h = Math.imul(h, 16777619);
   }
   return `fnv_${(h >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+/**
+ * Constant-time string comparison for fixed-length hex digests.
+ */
+export function timingSafeHexEqual(a: string, b: string): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || a.length === 0) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 export function normalizeOtpInput(raw: string): string {
@@ -65,6 +102,46 @@ export function canResendOtp(
   return {
     allowed: false,
     waitSeconds: Math.max(1, Math.ceil((readyAtMs - nowMs) / 1000)),
+  };
+}
+
+export interface HourlyOtpQuotaResult {
+  allowed: boolean;
+  usedInLastHour: number;
+  remaining: number;
+  retryAfterSeconds: number;
+}
+
+/**
+ * Pure sliding-window check enforcing a maximum of 5 OTP sends per email per hour.
+ */
+export function checkHourlyOtpQuota(
+  sentTimestampsMs: number[],
+  nowMs: number = Date.now(),
+  maxPerHour: number = OTP_MAX_SENDS_PER_HOUR,
+  windowMs: number = OTP_HOURLY_WINDOW_MS
+): HourlyOtpQuotaResult {
+  const cutoff = nowMs - windowMs;
+  const recent = sentTimestampsMs
+    .filter((ts) => Number.isFinite(ts) && ts > cutoff && ts <= nowMs + 5_000)
+    .sort((a, b) => a - b);
+
+  if (recent.length >= maxPerHour) {
+    const oldestRelevant = recent[recent.length - maxPerHour];
+    const retryAfterSeconds = Math.max(1, Math.ceil((oldestRelevant + windowMs - nowMs) / 1000));
+    return {
+      allowed: false,
+      usedInLastHour: recent.length,
+      remaining: 0,
+      retryAfterSeconds,
+    };
+  }
+
+  return {
+    allowed: true,
+    usedInLastHour: recent.length,
+    remaining: Math.max(0, maxPerHour - recent.length),
+    retryAfterSeconds: 0,
   };
 }
 
@@ -87,6 +164,7 @@ export async function verifyOtpSubmission(params: {
   token: StoredOtpTokenRecord | null | undefined;
   submittedCode: string;
   nowMs?: number;
+  purpose?: OtpPurpose;
 }): Promise<OtpVerifyOutcome> {
   const code = normalizeOtpInput(params.submittedCode);
   if (code.length !== 6) {
@@ -118,8 +196,8 @@ export async function verifyOtpSubmission(params: {
       ok: false,
       code: 'EXPIRED',
       remainingAttempts: 0,
-      messageEn: 'This verification code has expired (10-minute limit). Please click Resend Code.',
-      messageBn: 'এই যাচাইকরণ কোডটির মেয়াদ (১০ মিনিট) শেষ হয়ে গেছে। নতুন কোড পাঠান।',
+      messageEn: 'This verification code has expired (5-minute limit). Please click Resend Code.',
+      messageBn: 'এই যাচাইকরণ কোডটির মেয়াদ (৫ মিনিট) শেষ হয়ে গেছে। নতুন কোড পাঠান।',
     };
   }
 
@@ -133,8 +211,9 @@ export async function verifyOtpSubmission(params: {
     };
   }
 
-  const submittedHash = await hashOtpCode(token.email, code);
-  if (submittedHash !== token.otpHash) {
+  const purpose = params.purpose ?? token.purpose ?? 'email_verification';
+  const submittedHash = await hashOtpCode(token.email, code, purpose);
+  if (!timingSafeHexEqual(submittedHash, token.otpHash)) {
     const remaining = Math.max(0, OTP_MAX_ATTEMPTS - (token.attempts + 1));
     return {
       ok: false,

@@ -25,6 +25,7 @@ import {
   type BrowserSpeechRecognition,
 } from '../../utils/voiceRecorder';
 import { LiveMicrophoneWaveform } from './VoiceUniverseOrb';
+import { WordPronunciationBreakdown } from './WordPronunciationBreakdown';
 
 export function PronunciationPracticePanel() {
   const { lang } = useLanguage();
@@ -475,6 +476,13 @@ export function PronunciationPracticePanel() {
                   </span>
                 ))}
               </div>
+
+              <WordPronunciationBreakdown
+                lang={lang}
+                learnerTranscript={recognizedText}
+                referenceSentence={activeDrill.targetText}
+                learnerAudioUrl={recordedAudioUrl}
+              />
 
               <p className="text-xs leading-relaxed text-slate-300">
                 {lang === 'bn' ? comparison.coachingNoteBn : comparison.coachingNoteEn}

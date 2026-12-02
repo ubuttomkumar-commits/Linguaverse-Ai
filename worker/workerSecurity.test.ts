@@ -215,6 +215,22 @@ describe('P1 Worker Hardening — S6, S7, S10, S11 Integration', () => {
     assert.equal(res415.status, 415);
     assert.equal(withConsent.r2PutCalls.length, 0);
 
+    // 2b. Consent enabled, spoofed HTML claiming audio/webm -> 415 Unsupported Signature
+    const resSpoofed = await workerApp.request(
+      'https://api.linguaverse.ai/api/v1/learners/usr_1/recordings',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'audio/webm',
+        },
+        body: new TextEncoder().encode('<html><script>alert(1)</script></html>'),
+      },
+      withConsent.env
+    );
+    assert.equal(resSpoofed.status, 415);
+    assert.equal(withConsent.r2PutCalls.length, 0);
+
     // 3. Consent enabled, valid audio/ogg -> 201 Created with .ogg extension
     const res201 = await workerApp.request(
       'https://api.linguaverse.ai/api/v1/learners/usr_1/recordings',

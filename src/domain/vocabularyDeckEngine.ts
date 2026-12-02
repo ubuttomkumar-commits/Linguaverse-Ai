@@ -128,17 +128,80 @@ export function validateVocabularyInput(input: {
   };
 }
 
+export interface ActiveProductionCheckResult {
+  valid: boolean;
+  wordCount: number;
+  containsTargetWord: boolean;
+  reasonEn: string;
+  reasonBn: string;
+}
+
 /**
- * PRD v5.0 Sections 8.5 & 8.6:
+ * Memrise Weakness Solver (PRD v6.1 + v9.0):
+ * Requires active sentence production (at least 4 words using the target expression/stem)
+ * before promoting an SRS card to "Mastered" so learners build genuine active recall.
+ */
+export function validateActiveSentenceProduction(
+  targetWord: string,
+  learnerSentence: string
+): ActiveProductionCheckResult {
+  const cleanedSentence = learnerSentence.trim();
+  const words = cleanedSentence.match(/[A-Za-z0-9']+/g) ?? [];
+  const wordCount = words.length;
+  const normalizedTarget = normalizeVocabWord(targetWord);
+
+  if (wordCount < 4) {
+    return {
+      valid: false,
+      wordCount,
+      containsTargetWord: false,
+      reasonEn: 'Write a complete sentence of at least 4 words using this expression.',
+      reasonBn: 'এই শব্দটি ব্যবহার করে অন্তত ৪ শব্দের একটি পূর্ণ ইংরেজি বাক্য লিখুন।',
+    };
+  }
+
+  const lowerSentence = cleanedSentence.toLowerCase();
+  const targetTokens = normalizedTarget.split(' ').filter((t) => t.length >= 2);
+  const containsTargetWord =
+    normalizedTarget.length > 0 &&
+    (lowerSentence.includes(normalizedTarget) ||
+      targetTokens.every((tok) => {
+        const stem = tok.length >= 5 ? tok.slice(0, tok.length - 1) : tok;
+        return lowerSentence.includes(stem);
+      }));
+
+  if (!containsTargetWord) {
+    return {
+      valid: false,
+      wordCount,
+      containsTargetWord: false,
+      reasonEn: `Include "${targetWord.trim()}" naturally inside your sentence.`,
+      reasonBn: `আপনার বাক্যে "${targetWord.trim()}" শব্দটি স্বাভাবিকভাবে ব্যবহার করুন।`,
+    };
+  }
+
+  return {
+    valid: true,
+    wordCount,
+    containsTargetWord: true,
+    reasonEn: 'Active sentence production verified — Mastery unlocked on recall.',
+    reasonBn: 'সক্রিয় বাক্য তৈরি যাচাই হয়েছে — রিভিউয়ে মাস্টারি আনলক হবে।',
+  };
+}
+
+/**
+ * PRD v5.0 Sections 8.5 & 8.6 + Memrise Active Production Upgrade:
  * Configurable, versioned spaced-repetition scheduler.
  * Mastery is NEVER granted after a single review; requires >= 3 consecutive
- * passes and an achieved review interval >= 14 days (delayed recall).
+ * passes, an achieved review interval >= 14 days (delayed recall), and when
+ * explicitly checked, verified active sentence production.
  */
 export function computeNextVocabReview(
   card: VocabularyCardRecord,
   rating: VocabRecallRating,
   preset: SpacedRepetitionPreset = 'standard',
-  nowIso: string = new Date().toISOString()
+  nowIso: string = new Date().toISOString(),
+  options?: { activeSentenceVerified?: boolean }
 ): VocabularyCardRecord {
   const passed = rating === 'good' || rating === 'easy';
   const reviewCount = card.reviewCount + 1;
@@ -164,10 +227,11 @@ export function computeNextVocabReview(
   const multiplier = PRESET_MULTIPLIER[preset] ?? 1;
   const intervalDays = Math.max(1, Math.round(baseIntervalDays * multiplier));
 
+  const masteryAllowed = options?.activeSentenceVerified !== false;
   let masteryStatus: VocabMasteryStatus;
   if (!passed) {
     masteryStatus = 'learning';
-  } else if (consecutivePasses >= 3 && intervalDays >= 14) {
+  } else if (consecutivePasses >= 3 && intervalDays >= 14 && masteryAllowed) {
     masteryStatus = 'mastered';
   } else if (consecutivePasses >= 2) {
     masteryStatus = 'reviewing';

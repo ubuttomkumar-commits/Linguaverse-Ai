@@ -3,20 +3,27 @@ import { Link } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   BookPlus,
   CheckCircle2,
   ClipboardList,
   ExternalLink,
   Flag,
+  Globe2,
+  KeyRound,
   Layers,
   LayoutDashboard,
   Lock,
+  Menu,
   Plus,
   RefreshCw,
+  Settings2,
   ShieldCheck,
   Users,
+  Wallet,
+  X,
 } from 'lucide-react';
-import { CreditCard, Cpu, Server, ShieldAlert, Sliders } from 'lucide-react';
+import { CreditCard, Cpu, Database, Gamepad2, Languages, Mic2, Server, ShieldAlert, Sliders } from 'lucide-react';
 import { LearnerShell } from '../../components/layout/LearnerShell';
 import { AdminOverviewTab } from '../../components/admin/AdminOverviewTab';
 import { AdminUserManagementTab } from '../../components/admin/AdminUserManagementTab';
@@ -26,6 +33,13 @@ import { AdminSubscriptionsTab } from '../../components/admin/AdminSubscriptions
 import { AdminSystemConfigTab } from '../../components/admin/AdminSystemConfigTab';
 import { AdminAiProvidersTab } from '../../components/admin/AdminAiProvidersTab';
 import { AdminSystemHealthTab } from '../../components/admin/AdminSystemHealthTab';
+import { AdminGamesTab } from '../../components/admin/AdminGamesTab';
+import { AdminContentPipelineTab } from '../../components/admin/AdminContentPipelineTab';
+import { AdminLearningAnalyticsTab } from '../../components/admin/AdminLearningAnalyticsTab';
+import { AdminWorldManagementTab } from '../../components/admin/AdminWorldManagementTab';
+import { AdminRbacMatrixTab } from '../../components/admin/AdminRbacMatrixTab';
+import { AdminBilingualStudioTab } from '../../components/admin/AdminBilingualStudioTab';
+import { AdminAcousticSrsTab } from '../../components/admin/AdminAcousticSrsTab';
 import { deleteAdminUserAccount, fetchAdminSystemHealth } from '../../services/prd61Api';
 import {
   fetchServerAdminUsers,
@@ -79,23 +93,36 @@ import type {
 
 type AdminTab =
   | 'overview'
-  | 'cms'
+  | 'learning_analytics'
   | 'users'
+  | 'rbac_matrix'
   | 'curriculum'
-  | 'ai_ops'
+  | 'bilingual_studio'
+  | 'acoustic_srs'
+  | 'cms'
+  | 'games'
+  | 'world_management'
+  | 'content_pipeline'
   | 'ai_providers'
-  | 'mistakes'
+  | 'ai_ops'
   | 'moderation'
+  | 'mistakes'
   | 'subscriptions'
+  | 'finance'
   | 'system_config'
   | 'system_health'
-  | 'audit';
+  | 'audit'
+  | 'operational_settings';
 type BuilderMode = 'lesson' | 'course' | 'module';
 
 const ADMIN_ROLES: AdminRole[] = [
   'learner',
   'moderator',
+  'support_agent',
+  'finance_manager',
+  'compliance_auditor',
   'content_manager',
+  'learning_manager',
   'ai_ops',
   'admin',
   'super_admin',
@@ -135,11 +162,16 @@ export function AdminControlCenterPage({
   const canReadOverview = hasAdminPermission(activeRole, 'overview:read');
   const canManageUsers = hasAdminPermission(activeRole, 'users:manage');
   const canWriteCurriculum = hasAdminPermission(activeRole, 'curriculum:write');
+  const canManageGames = hasAdminPermission(activeRole, 'games:manage');
+  const canManagePipeline = hasAdminPermission(activeRole, 'pipeline:manage');
+  const canReadCompliance = hasAdminPermission(activeRole, 'compliance:audit');
+  const canReadFinance = hasAdminPermission(activeRole, 'finance:read');
   const canReadAiOps = hasAdminPermission(activeRole, 'ai_ops:read');
   const canReviewMistakes = hasAdminPermission(activeRole, 'mistakes:review');
   const canReadAudit = hasAdminPermission(activeRole, 'audit:read');
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [cmsSubModule, setCmsSubModule] = useState<CmsSubModule>('landing');
   const [serverAuditLogs, setServerAuditLogs] = useState<ServerAuditEntry[]>([]);
   const [roleUpdating, setRoleUpdating] = useState(false);
@@ -817,10 +849,10 @@ export function AdminControlCenterPage({
   const adminBody = (
       <div className="space-y-6">
         {/* RBAC Role & Permission Guard Bar */}
-        <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+        <section className="lv-glass-card rounded-2xl p-5">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#3B82F6]">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#06B6D4]">
                 <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>
                   {lang === 'bn'
@@ -940,183 +972,449 @@ export function AdminControlCenterPage({
           </section>
         ) : (
           <>
-            {/* Navigation Tabs */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div
-                role="tablist"
-                aria-label="Admin Control Center sections"
-                className="flex flex-wrap items-center gap-2"
-              >
-                {(
-                  [
+            {/* Structured 18-Section Admin Sidebar Workspace Canvas */}
+            {(() => {
+              const totalAuditCount = isStandaloneAdmin
+                ? serverAuditLogs.length
+                : auditLogs.length + serverAuditLogs.length;
+
+              const sidebarGroups: Array<{
+                groupEn: string;
+                groupBn: string;
+                items: Array<{
+                  id: AdminTab;
+                  labelEn: string;
+                  labelBn: string;
+                  count?: number;
+                  icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
+                  allowed: boolean;
+                }>;
+              }> = [
+                {
+                  groupEn: 'Command & Intelligence',
+                  groupBn: 'কমান্ড ও ইন্টেলিজেন্স',
+                  items: [
                     {
-                      id: 'overview' as const,
-                      labelEn: 'Overview',
-                      labelBn: 'ওভারভিউ',
+                      id: 'overview',
+                      labelEn: 'Executive Overview',
+                      labelBn: 'এক্সিকিউটিভ ওভারভিউ',
                       icon: LayoutDashboard,
                       allowed: canReadOverview,
                     },
                     {
-                      id: 'cms' as const,
-                      labelEn: 'Website CMS & Analytics',
-                      labelBn: 'ওয়েবসাইট CMS ও অ্যানালিটিক্স',
-                      icon: Layers,
-                      allowed: canAccessAdmin,
+                      id: 'learning_analytics',
+                      labelEn: 'Learning Analytics',
+                      labelBn: 'লার্নিং অ্যানালিটিক্স',
+                      icon: BarChart3,
+                      allowed: canReadOverview,
                     },
                     {
-                      id: 'users' as const,
-                      labelEn: `Users (${adminUsers.length})`,
-                      labelBn: `ব্যবহারকারী (${adminUsers.length})`,
+                      id: 'users',
+                      labelEn: 'User Management',
+                      labelBn: 'ব্যবহারকারী',
+                      count: adminUsers.length,
                       icon: Users,
                       allowed: canManageUsers,
                     },
                     {
-                      id: 'curriculum' as const,
-                      labelEn: 'Curriculum Builder',
+                      id: 'rbac_matrix',
+                      labelEn: 'Roles & Permissions',
+                      labelBn: 'রোল ও পারমিশন',
+                      icon: KeyRound,
+                      allowed: canReadOverview,
+                    },
+                  ],
+                },
+                {
+                  groupEn: 'Learning & Content',
+                  groupBn: 'লার্নিং ও কন্টেন্ট',
+                  items: [
+                    {
+                      id: 'curriculum',
+                      labelEn: 'Curriculum Management',
                       labelBn: 'কারিকুলাম বিল্ডার',
                       icon: BookPlus,
                       allowed: canWriteCurriculum,
                     },
                     {
-                      id: 'ai_ops' as const,
-                      labelEn: `AI Ops & Cost (${aiMetrics.totalCalls})`,
-                      labelBn: `AI অপস ও খরচ (${aiMetrics.totalCalls})`,
-                      icon: Activity,
-                      allowed: canReadAiOps,
+                      id: 'bilingual_studio',
+                      labelEn: 'Bilingual Dialogue Studio',
+                      labelBn: 'দ্বিভাষিক সংলাপ স্টুডিও',
+                      icon: Languages,
+                      allowed: canWriteCurriculum || canReadOverview,
                     },
                     {
-                      id: 'ai_providers' as const,
-                      labelEn: 'AI & API Providers',
-                      labelBn: 'AI ও API প্রোভাইডার',
+                      id: 'acoustic_srs',
+                      labelEn: 'Acoustic Ops & SRS Vault',
+                      labelBn: 'অ্যাকোস্টিক ও SRS ভল্ট',
+                      icon: Mic2,
+                      allowed: canReadAiOps || canWriteCurriculum || canReadOverview,
+                    },
+                    {
+                      id: 'cms',
+                      labelEn: 'Content Management (CMS)',
+                      labelBn: 'ওয়েবসাইট CMS',
+                      icon: Layers,
+                      allowed: canAccessAdmin,
+                    },
+                    {
+                      id: 'games',
+                      labelEn: 'Game Management',
+                      labelBn: 'গেম ম্যানেজমেন্ট',
+                      icon: Gamepad2,
+                      allowed: canManageGames || canReadCompliance,
+                    },
+                    {
+                      id: 'world_management',
+                      labelEn: 'Learning World (8 Realms)',
+                      labelBn: '৩ডি লার্নিং ওয়ার্ল্ড',
+                      icon: Globe2,
+                      allowed: canReadOverview,
+                    },
+                    {
+                      id: 'content_pipeline',
+                      labelEn: 'Content Pipeline',
+                      labelBn: 'কন্টেন্ট পাইপলাইন',
+                      icon: Database,
+                      allowed: canManagePipeline || canReadCompliance,
+                    },
+                  ],
+                },
+                {
+                  groupEn: 'AI, Community & Revenue',
+                  groupBn: 'AI, কমিউনিটি ও রাজস্ব',
+                  items: [
+                    {
+                      id: 'ai_providers',
+                      labelEn: 'AI Provider Management',
+                      labelBn: 'AI প্রোভাইডার',
                       icon: Cpu,
                       allowed: canReadAiOps || canManageUsers,
                     },
                     {
-                      id: 'mistakes' as const,
-                      labelEn: `Reported Mistakes (${flaggedMistakes.length})`,
-                      labelBn: `রিপোর্টকৃত ভুল (${flaggedMistakes.length})`,
-                      icon: Flag,
-                      allowed: canReviewMistakes,
+                      id: 'ai_ops',
+                      labelEn: 'AI Usage & Cost',
+                      labelBn: 'AI ব্যবহার ও খরচ',
+                      count: aiMetrics.totalCalls,
+                      icon: Activity,
+                      allowed: canReadAiOps,
                     },
                     {
-                      id: 'moderation' as const,
-                      labelEn: 'Moderation & Appeals',
-                      labelBn: 'মডারেশন ও আপিল',
+                      id: 'moderation',
+                      labelEn: 'Community Moderation',
+                      labelBn: 'কমিউনিটি মডারেশন',
                       icon: ShieldAlert,
                       allowed: canReviewMistakes,
                     },
                     {
-                      id: 'subscriptions' as const,
-                      labelEn: 'Subscriptions & Support',
-                      labelBn: 'সাবস্ক্রিপশন ও সাপোর্ট',
-                      icon: CreditCard,
-                      allowed: canManageUsers,
+                      id: 'mistakes',
+                      labelEn: 'Reported AI Mistakes',
+                      labelBn: 'রিপোর্টকৃত ভুল',
+                      count: flaggedMistakes.length,
+                      icon: Flag,
+                      allowed: canReviewMistakes,
                     },
                     {
-                      id: 'system_config' as const,
-                      labelEn: 'System & Flags',
-                      labelBn: 'সিস্টেম ও ফ্ল্যাগ',
+                      id: 'subscriptions',
+                      labelEn: 'Subscriptions',
+                      labelBn: 'সাবস্ক্রিপশন',
+                      icon: CreditCard,
+                      allowed: canManageUsers || canReadFinance,
+                    },
+                    {
+                      id: 'finance',
+                      labelEn: 'Finance Ledger',
+                      labelBn: 'ফিন্যান্স ও বিলিং',
+                      icon: Wallet,
+                      allowed: canManageUsers || canReadFinance,
+                    },
+                  ],
+                },
+                {
+                  groupEn: 'Governance & Operations',
+                  groupBn: 'গভর্ন্যান্স ও অপারেশনস',
+                  items: [
+                    {
+                      id: 'system_config',
+                      labelEn: 'Feature Flags',
+                      labelBn: 'ফিচার ফ্ল্যাগস',
                       icon: Sliders,
                       allowed: canManageUsers,
                     },
                     {
-                      id: 'system_health' as const,
-                      labelEn: 'Health & Broadcasts',
+                      id: 'system_health',
+                      labelEn: 'System Health',
                       labelBn: 'সিস্টেম হেলথ',
                       icon: Server,
                       allowed: canReadAiOps || canManageUsers,
                     },
                     {
-                      id: 'audit' as const,
-                      labelEn: `Audit Log (${isStandaloneAdmin ? serverAuditLogs.length : auditLogs.length + serverAuditLogs.length})`,
-                      labelBn: `অডিট লগ (${isStandaloneAdmin ? serverAuditLogs.length : auditLogs.length + serverAuditLogs.length})`,
+                      id: 'audit',
+                      labelEn: 'Security & Audit Logs',
+                      labelBn: 'সিকিউরিটি ও অডিট লগ',
+                      count: totalAuditCount,
                       icon: ClipboardList,
                       allowed: canReadAudit,
                     },
-                  ]
-                ).map((tab) => {
-                  const Icon = tab.icon;
-                  const isActive = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                        isActive
-                          ? 'border-[#3B82F6] bg-[#3B82F6] text-white'
-                          : 'border-slate-800 bg-[#111827] text-slate-300 hover:border-slate-700 hover:text-white'
-                      }`}
-                    >
-                      {tab.allowed ? (
-                        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <Lock className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
-                      )}
-                      <span>{lang === 'bn' ? tab.labelBn : tab.labelEn}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                    {
+                      id: 'operational_settings',
+                      labelEn: 'Operational Settings',
+                      labelBn: 'অপারেশনাল সেটিংস',
+                      icon: Settings2,
+                      allowed: canManageUsers,
+                    },
+                  ],
+                },
+              ];
 
-              <button
-                type="button"
-                onClick={() => void refreshGovernanceData()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0A0F1C] px-3 py-2 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white cursor-pointer"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{lang === 'bn' ? 'রিফ্রেশ' : 'Refresh Live Data'}</span>
-              </button>
-            </div>
+              const flatTabs = sidebarGroups.flatMap((g) => g.items);
+              const activeMeta = flatTabs.find((t) => t.id === activeTab) ?? flatTabs[0];
 
-            {/* TAB 0: ADMIN OVERVIEW (REAL DB COUNTS) */}
-            {activeTab === 'overview' && (
-              <AdminOverviewTab
-                lang={lang}
-                stats={overviewStats}
-                coursesCount={courses.length}
-                modulesCount={totalModulesCount}
-                lessonsCount={totalLessonsCount}
-                storageMode={storageMode}
-              />
-            )}
+              const handleSelectSection = (nextSection: string) => {
+                const matched = flatTabs.find((t) => t.id === nextSection);
+                if (matched) {
+                  setActiveTab(matched.id);
+                  setMobileSidebarOpen(false);
+                }
+              };
 
-            {/* TAB 0A: FULL WEBSITE CMS, NAVIGATION, LANGUAGES, PRICING, TESTIMONIALS, FAQS, MEDIA, SEO, ANALYTICS & SETTINGS */}
-            {activeTab === 'cms' && user && (
-              <AdminCmsWorkspace
-                activeModule={cmsSubModule}
-                onSelectModule={setCmsSubModule}
-                actorEmail={user.email}
-                actorRole={activeRole}
-                onServerAuditRefresh={setServerAuditLogs}
-              />
-            )}
+              const renderNavItems = () => (
+                <nav
+                  aria-label="Admin Control Center sections"
+                  className="space-y-5"
+                  role="tablist"
+                >
+                  {sidebarGroups.map((group) => (
+                    <div key={group.groupEn}>
+                      <p className="px-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                        {lang === 'bn' ? group.groupBn : group.groupEn}
+                      </p>
+                      <div className="mt-1.5 space-y-0.5">
+                        {group.items.map((tab) => {
+                          const Icon = tab.icon;
+                          const isActive = activeTab === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              role="tab"
+                              data-testid={`admin-nav-${tab.id}`}
+                              aria-selected={isActive}
+                              onClick={() => handleSelectSection(tab.id)}
+                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-all cursor-pointer ${
+                                isActive
+                                  ? 'lv-cosmic-active-pill text-white'
+                                  : 'border border-transparent text-slate-300 hover:bg-[#0B122B]/80 hover:text-white'
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                {tab.allowed ? (
+                                  <Icon
+                                    className={`h-3.5 w-3.5 shrink-0 ${
+                                      isActive ? 'text-[#38BDF8]' : 'text-slate-400'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Lock
+                                    className="h-3.5 w-3.5 shrink-0 text-amber-400"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span className="truncate">
+                                  {lang === 'bn' ? tab.labelBn : tab.labelEn}
+                                </span>
+                              </span>
+                              {typeof tab.count === 'number' && (
+                                <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums">
+                                  {tab.count}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </nav>
+              );
 
-            {/* TAB 0B: USER MANAGEMENT */}
-            {activeTab === 'users' && user && (
-              <AdminUserManagementTab
-                lang={lang}
-                canManageUsers={canManageUsers}
-                currentUserId={user.id}
-                users={adminUsers}
-                searchQuery={userSearchQuery}
-                onSearchChange={setUserSearchQuery}
-                onUpdateUser={handleAdminUserUpdate}
-                onDeleteUser={handleAdminUserDelete}
-              />
-            )}
+              return (
+                <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+                  {/* Desktop Fixed 256px Cosmic Frosted Glass Sidebar Rail */}
+                  <aside
+                    aria-label="Admin sections sidebar"
+                    data-testid="admin-desktop-sidebar"
+                    className="lv-glass-card hidden w-64 shrink-0 rounded-2xl p-3.5 lg:sticky lg:top-20 lg:block lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto"
+                  >
+                    {renderNavItems()}
+                  </aside>
 
-            {/* TAB 0C: AI & EXTERNAL PROVIDERS MANAGEMENT */}
-            {activeTab === 'ai_providers' && (
-              <AdminAiProvidersTab lang={lang} canRotateKeys={canManageUsers} />
-            )}
+                  {/* Mobile / Tablet Slide-Over Drawer */}
+                  {mobileSidebarOpen && (
+                    <div className="fixed inset-0 z-50 flex lg:hidden">
+                      <div
+                        className="fixed inset-0 bg-[#020512]/75 backdrop-blur-sm"
+                        onClick={() => setMobileSidebarOpen(false)}
+                        aria-hidden="true"
+                      />
+                      <aside
+                        data-testid="admin-mobile-drawer"
+                        className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-cyan-400/20 bg-[#0B122B] p-4 shadow-2xl"
+                      >
+                        <div className="mb-4 flex items-center justify-between border-b border-cyan-400/15 pb-3">
+                          <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+                            {lang === 'bn' ? 'অ্যাডমিন নেভিগেশন' : 'Admin Navigation'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setMobileSidebarOpen(false)}
+                            aria-label="Close admin menu"
+                            className="rounded-lg border border-cyan-400/25 p-1.5 text-slate-300 hover:text-white cursor-pointer"
+                          >
+                            <X className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto pr-1">{renderNavItems()}</div>
+                      </aside>
+                    </div>
+                  )}
 
-            {/* TAB 0D: SYSTEM HEALTH, MIGRATIONS, SECURITY EVENTS & BROADCASTS */}
-            {activeTab === 'system_health' && (
-              <AdminSystemHealthTab lang={lang} canBroadcast={canManageUsers} />
-            )}
+                  {/* Main Fluid Workspace Canvas */}
+                  <div className="min-w-0 flex-1 space-y-5">
+                    {/* Contextual Section Bar */}
+                    <div className="lv-glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <button
+                          type="button"
+                          data-testid="admin-mobile-menu-btn"
+                          onClick={() => setMobileSidebarOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/25 bg-[#050814]/80 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-cyan-400/55 lg:hidden cursor-pointer"
+                        >
+                          <Menu className="h-4 w-4 text-[#06B6D4]" aria-hidden="true" />
+                          <span>{lang === 'bn' ? 'মেনু' : 'Sections'}</span>
+                        </button>
+                        <div className="min-w-0">
+                          <h2 className="font-display truncate text-sm font-bold text-white">
+                            {lang === 'bn' ? activeMeta.labelBn : activeMeta.labelEn}
+                          </h2>
+                          <p className="font-mono text-[11px] text-slate-400">
+                            LINGUAVERSE AI · {activeRole} · {flatTabs.length} modules
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void refreshGovernanceData()}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-cyan-400/25 bg-[#050814]/80 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-400/55 hover:text-white cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 text-[#06B6D4]" aria-hidden="true" />
+                        <span>{lang === 'bn' ? 'রিফ্রেশ' : 'Refresh Live Data'}</span>
+                      </button>
+                    </div>
+
+                    {/* TAB 0: EXECUTIVE OVERVIEW (3D NEURAL MEMORY TOPOLOGY + REAL DB COUNTS) */}
+                    {activeTab === 'overview' && (
+                      <AdminOverviewTab
+                        lang={lang}
+                        stats={overviewStats}
+                        coursesCount={courses.length}
+                        modulesCount={totalModulesCount}
+                        lessonsCount={totalLessonsCount}
+                        auditCount={totalAuditCount}
+                        storageMode={storageMode}
+                        onNavigateSection={handleSelectSection}
+                      />
+                    )}
+
+                    {/* TAB: LEARNING & PLATFORM ANALYTICS */}
+                    {activeTab === 'learning_analytics' && (
+                      <AdminLearningAnalyticsTab
+                        lang={lang}
+                        stats={overviewStats}
+                        users={adminUsers}
+                        courses={courses}
+                        flaggedMistakes={flaggedMistakes}
+                        aiTelemetry={telemetryEvents}
+                      />
+                    )}
+
+                    {/* TAB: ROLE & PERMISSION GOVERNANCE MATRIX */}
+                    {activeTab === 'rbac_matrix' && (
+                      <AdminRbacMatrixTab
+                        lang={lang}
+                        currentRole={activeRole}
+                        onOpenUsersTab={canManageUsers ? () => setActiveTab('users') : undefined}
+                      />
+                    )}
+
+                    {/* TAB: HYBRID 3D LEARNING WORLD MANAGEMENT */}
+                    {activeTab === 'world_management' && (
+                      <AdminWorldManagementTab
+                        lang={lang}
+                        onOpenGamesTab={canManageGames ? () => setActiveTab('games') : undefined}
+                      />
+                    )}
+
+                    {/* TAB 0A: FULL WEBSITE CMS, NAVIGATION, LANGUAGES, PRICING, TESTIMONIALS, FAQS, MEDIA, SEO, ANALYTICS & SETTINGS */}
+                    {activeTab === 'cms' && user && (
+                      <AdminCmsWorkspace
+                        activeModule={cmsSubModule}
+                        onSelectModule={setCmsSubModule}
+                        actorEmail={user.email}
+                        actorRole={activeRole}
+                        onServerAuditRefresh={setServerAuditLogs}
+                      />
+                    )}
+
+                    {/* TAB 0B: USER MANAGEMENT */}
+                    {activeTab === 'users' && user && (
+                      <AdminUserManagementTab
+                        lang={lang}
+                        canManageUsers={canManageUsers}
+                        currentUserId={user.id}
+                        users={adminUsers}
+                        searchQuery={userSearchQuery}
+                        onSearchChange={setUserSearchQuery}
+                        onUpdateUser={handleAdminUserUpdate}
+                        onDeleteUser={handleAdminUserDelete}
+                      />
+                    )}
+
+                    {/* TAB 0C: AI & EXTERNAL PROVIDERS MANAGEMENT */}
+                    {activeTab === 'ai_providers' && (
+                      <AdminAiProvidersTab lang={lang} canRotateKeys={canManageUsers} />
+                    )}
+
+                    {/* TAB 0D: SYSTEM HEALTH, MIGRATIONS, SECURITY EVENTS & BROADCASTS */}
+                    {activeTab === 'system_health' && (
+                      <AdminSystemHealthTab lang={lang} canBroadcast={canManageUsers} />
+                    )}
+
+                    {/* TAB 0E: PRD v9.0 LEARNING GAMES MANAGER */}
+                    {activeTab === 'games' && (
+                      <AdminGamesTab lang={lang} canManageGames={canManageGames} />
+                    )}
+
+                    {/* TAB 0F: PRD v9.0 AUTOMATIC CONTENT INTELLIGENCE PIPELINE */}
+                    {activeTab === 'content_pipeline' && (
+                      <AdminContentPipelineTab lang={lang} canManagePipeline={canManagePipeline} />
+                    )}
+
+                    {/* TAB 0G: BABBEL-INSPIRED BILINGUAL DIALOGUE & GRAMMAR STUDIO */}
+                    {activeTab === 'bilingual_studio' && (
+                      <AdminBilingualStudioTab lang={lang} canWrite={canWriteCurriculum} />
+                    )}
+
+                    {/* TAB 0H: ELSA ACOUSTIC OPS + MEMRISE SRS & COLLOCATION VAULT */}
+                    {activeTab === 'acoustic_srs' && (
+                      <AdminAcousticSrsTab
+                        lang={lang}
+                        canWriteAcoustic={canReadAiOps || canManageUsers}
+                        canWriteSrs={canWriteCurriculum || canManageUsers}
+                      />
+                    )}
 
             {/* TAB 1: CURRICULUM BUILDER */}
             {activeTab === 'curriculum' && (
@@ -1343,13 +1641,21 @@ export function AdminControlCenterPage({
                                 >
                                   CEFR
                                 </label>
-                                <input
+                                <select
                                   id="admin-les-cefr"
-                                  type="text"
                                   value={lessonCefr}
                                   onChange={(e) => setLessonCefr(e.target.value)}
                                   className="mt-1.5 block w-full rounded-lg border border-slate-700 bg-[#0A0F1C] px-3 py-2 text-xs text-white focus:border-[#3B82F6] focus:outline-none"
-                                />
+                                >
+                                  <option value="Pre-A1">Pre-A1</option>
+                                  <option value="A1">A1</option>
+                                  <option value="A2">A2</option>
+                                  <option value="A2 – B1">A2 – B1</option>
+                                  <option value="B1">B1</option>
+                                  <option value="B2">B2</option>
+                                  <option value="C1">C1</option>
+                                  <option value="C2">C2</option>
+                                </select>
                               </div>
                               <div>
                                 <label
@@ -2156,18 +2462,18 @@ export function AdminControlCenterPage({
             )}
 
             {/* TAB: SUBSCRIPTIONS, REAL FINANCE & SUPPORT TICKETS */}
-            {activeTab === 'subscriptions' && canManageUsers && (
-              <AdminSubscriptionsTab
-                lang={lang}
-                totalUsers={adminUsers.length}
-                totalAiCostUsd={aiMetrics.totalEstimatedCostUsd}
-              />
-            )}
+            {(activeTab === 'subscriptions' || activeTab === 'finance') &&
+              (canManageUsers || canReadFinance) && (
+                <AdminSubscriptionsTab
+                  lang={lang}
+                  totalUsers={adminUsers.length}
+                  totalAiCostUsd={aiMetrics.totalEstimatedCostUsd}
+                />
+              )}
 
-            {/* TAB: SYSTEM CONFIGURATION */}
-            {activeTab === 'system_config' && canManageUsers && (
-              <AdminSystemConfigTab lang={lang} />
-            )}
+            {/* TAB: SYSTEM CONFIGURATION, FEATURE FLAGS & OPERATIONAL SETTINGS */}
+            {(activeTab === 'system_config' || activeTab === 'operational_settings') &&
+              canManageUsers && <AdminSystemConfigTab lang={lang} />}
 
             {/* TAB 4: IMMUTABLE AUDIT LOG VIEWER */}
             {activeTab === 'audit' && (
@@ -2294,6 +2600,10 @@ export function AdminControlCenterPage({
                 )}
               </section>
             )}
+                  </div>
+                </div>
+              );
+            })()}
           </>
         )}
       </div>

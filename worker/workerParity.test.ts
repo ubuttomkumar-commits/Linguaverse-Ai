@@ -22,6 +22,8 @@ const MIGRATION_0003 = fs.readFileSync(path.join(ROOT, 'migrations/0003_p3_commu
 const ROLLBACK_0003 = fs.readFileSync(path.join(ROOT, 'db/rollbacks/ROLLBACK_0003_p3_community_vocab_billing.sql'), 'utf8');
 const MIGRATION_0004 = fs.readFileSync(path.join(ROOT, 'migrations/0004_prd61_examinations_labs_providers.sql'), 'utf8');
 const ROLLBACK_0004 = fs.readFileSync(path.join(ROOT, 'db/rollbacks/ROLLBACK_0004_prd61_examinations_labs_providers.sql'), 'utf8');
+const MIGRATION_0007 = fs.readFileSync(path.join(ROOT, 'migrations/0007_prd90_games_world_content_pipeline.sql'), 'utf8');
+const ROLLBACK_0007 = fs.readFileSync(path.join(ROOT, 'db/rollbacks/ROLLBACK_0007_prd90_games_world_content_pipeline.sql'), 'utf8');
 const CANONICAL_SCHEMA = fs.readFileSync(path.join(ROOT, 'schema.sql'), 'utf8');
 
 /**
@@ -135,6 +137,7 @@ function createTestWorkerEnv(): {
   db.exec(MIGRATION_0002);
   db.exec(MIGRATION_0003);
   db.exec(MIGRATION_0004);
+  db.exec(MIGRATION_0007);
   const r2 = createMemoryR2();
   const kv = createMemoryKv();
   const env: WorkerEnv = {
@@ -193,12 +196,13 @@ async function registerAndVerifyUser(
   return { userId: regBody.user.id, token: regBody.session.token, email };
 }
 
-test('D1 Migrations 0001 -> 0002 -> 0003 -> 0004 -> ROLLBACK_0004 -> ROLLBACK_0003 -> ROLLBACK_0002 & canonical schema.sql match and preserve existing data', () => {
+test('D1 Migrations 0001 -> 0007 -> ROLLBACK_0007 -> ROLLBACK_0004 -> ROLLBACK_0003 -> ROLLBACK_0002 & canonical schema.sql match and preserve existing data', () => {
   const dbMigrated = new DatabaseSync(':memory:');
   dbMigrated.exec(MIGRATION_0001);
   dbMigrated.exec(MIGRATION_0002);
   dbMigrated.exec(MIGRATION_0003);
   dbMigrated.exec(MIGRATION_0004);
+  dbMigrated.exec(MIGRATION_0007);
 
   const migratedTables = (
     dbMigrated
@@ -217,7 +221,7 @@ test('D1 Migrations 0001 -> 0002 -> 0003 -> 0004 -> ROLLBACK_0004 -> ROLLBACK_00
   assert.deepEqual(
     migratedTables,
     canonicalTables,
-    '0001 + 0002 + 0003 + 0004 must produce the exact table set as schema.sql'
+    '0001..0007 must produce the exact table set as schema.sql'
   );
 
   const additive0002Tables = [
@@ -245,17 +249,39 @@ test('D1 Migrations 0001 -> 0002 -> 0003 -> 0004 -> ROLLBACK_0004 -> ROLLBACK_00
     'user_notification_preferences',
     'user_notifications',
   ];
-  for (const tbl of [...additive0002Tables, ...additive0003Tables, ...additive0004Tables]) {
+  const additive0007Tables = [
+    'learning_games',
+    'game_sessions',
+    'world_realm_progress',
+    'content_sources',
+    'content_pipeline_items',
+    'content_pipeline_revisions',
+    'user_extended_roles',
+  ];
+  for (const tbl of [...additive0002Tables, ...additive0003Tables, ...additive0004Tables, ...additive0007Tables]) {
     assert.ok(migratedTables.includes(tbl), `expected additive table ${tbl}`);
   }
 
-  // Seed pre-existing user data, run ROLLBACK_0004 -> ROLLBACK_0003 -> ROLLBACK_0002, verify user row survives intact
+  // Seed pre-existing user data, run ROLLBACK_0007 -> ROLLBACK_0004 -> ROLLBACK_0003 -> ROLLBACK_0002, verify user row survives intact
   dbMigrated
     .prepare(
       `INSERT INTO users (id, name, email, password_salt, password_hash, created_at, updated_at)
        VALUES ('u1', 'Keep Me', 'keep@example.com', 'salt', 'hash', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`
     )
     .run();
+
+  dbMigrated.exec(ROLLBACK_0007);
+  const afterRollback0007 = (
+    dbMigrated
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+      .all() as Array<{ name: string }>
+  ).map((r) => r.name);
+  for (const tbl of additive0007Tables) {
+    assert.ok(!afterRollback0007.includes(tbl), `ROLLBACK_0007 should drop ${tbl}`);
+  }
+  for (const tbl of additive0004Tables) {
+    assert.ok(afterRollback0007.includes(tbl), `ROLLBACK_0007 must not drop 0004 table ${tbl}`);
+  }
 
   dbMigrated.exec(ROLLBACK_0004);
   const afterRollback0004 = (
@@ -608,7 +634,25 @@ test('Gemini primary -> fallback failover, honest pronunciation stripping, trans
       .all() as Array<{ model: string; status: string }>;
     assert.equal(telRows.length, 2);
 
-    // 2. Transfer transcribe
+    // 2. Transfer transcribe (rejects spoofed markup with 415, accepts valid WebM EBML header)
+    const spoofedTransRes = await workerApp.request(
+      'http://localhost/api/transfer/transcribe',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
+        body: JSON.stringify({
+          audioBase64: btoa('<html><script>alert(1)</script></html>'),
+          mimeType: 'audio/webm',
+        }),
+      },
+      env
+    );
+    assert.equal(spoofedTransRes.status, 415);
+
+    const validWebmBase64 = btoa(String.fromCharCode(0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81));
     const transRes = await workerApp.request(
       'http://localhost/api/transfer/transcribe',
       {
@@ -617,7 +661,7 @@ test('Gemini primary -> fallback failover, honest pronunciation stripping, trans
           'Content-Type': 'application/json',
           Authorization: `Bearer ${user.token}`,
         },
-        body: JSON.stringify({ audioBase64: btoa('fake-webm-bytes'), mimeType: 'audio/webm' }),
+        body: JSON.stringify({ audioBase64: validWebmBase64, mimeType: 'audio/webm' }),
       },
       env
     );
@@ -3008,9 +3052,685 @@ test('Global Performance & Realtime Parity: migration 0006 EXPLAIN QUERY PLAN, S
   assert.ok(sseText.includes('Realtime Push Live'), 'expected broadcast payload in SSE stream');
 });
 
+test('PRD v6.1 §31 Bangla-to-English Bridge Parity: auth guard, validation, multi-register alternatives & L1 trap detection', async () => {
+  const { env } = createTestWorkerEnv();
+  const learner = await registerAndVerifyUser(env, 'bangla.bridge@example.com', 'Bangla Bridge Learner');
 
+  const unauthCat = await workerApp.request('http://localhost/api/v1/bangla-bridge/catalog', {}, env);
+  assert.equal(unauthCat.status, 401);
 
+  const unauthEval = await workerApp.request(
+    'http://localhost/api/v1/bangla-bridge/evaluate',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ banglaText: 'আমি আপনার সাথে একমত।' }) },
+    env
+  );
+  assert.equal(unauthEval.status, 401);
 
+  const catRes = await workerApp.request(
+    'http://localhost/api/v1/bangla-bridge/catalog',
+    { headers: { Authorization: `Bearer ${learner.token}` } },
+    env
+  );
+  assert.equal(catRes.status, 200);
+  const catJson = (await catRes.json()) as { patterns: unknown[]; exercises: unknown[] };
+  assert.ok(catJson.patterns.length >= 8);
+  assert.ok(catJson.exercises.length >= 6);
 
+  const badRes = await workerApp.request(
+    'http://localhost/api/v1/bangla-bridge/evaluate',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learner.token}` },
+      body: JSON.stringify({ banglaText: 'ab' }),
+    },
+    env
+  );
+  assert.equal(badRes.status, 400);
+
+  const noAiEnv = { ...env, GEMINI_API_KEY: '' };
+  const evalRes = await workerApp.request(
+    'http://localhost/api/v1/bangla-bridge/evaluate',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learner.token}` },
+      body: JSON.stringify({
+        banglaText: 'আমি আপনার সাথে একমত।',
+        learnerAttemptEn: 'I am agree with you.',
+        targetRegister: 'workplace',
+        explanationMode: 'bilingual',
+      }),
+    },
+    noAiEnv
+  );
+  assert.equal(evalRes.status, 200);
+  const evalJson = (await evalRes.json()) as {
+    result: {
+      evaluationSource: string;
+      naturalAlternatives: Array<{ register: string; english: string }>;
+      interferenceWarnings: Array<{ patternId: string }>;
+      attemptFeedback?: { refinedVersionEn: string };
+    };
+  };
+  assert.equal(evalJson.result.evaluationSource, 'deterministic_rules');
+  assert.equal(evalJson.result.naturalAlternatives.length, 3);
+  assert.ok(evalJson.result.interferenceWarnings.some((w) => w.patternId === 'bb_copula_agree'));
+  assert.equal(evalJson.result.attemptFeedback?.refinedVersionEn, 'I agree with you.');
+});
+
+test('PRD v9.0 Journey C: Server-validated Learning Games, anti-replay lock, XP isolation, and 3D World state persistence', async () => {
+  const { db, env } = createTestWorkerEnv();
+  const learner = await registerAndVerifyUser(env, 'gamer.v9@example.com', 'Gamer V9');
+
+  const catalogRes = await workerApp.request(
+    'http://localhost/api/v1/games/catalog',
+    { headers: { Authorization: `Bearer ${learner.token}` } },
+    env
+  );
+  assert.equal(catalogRes.status, 200);
+  const catalogJson = (await catalogRes.json()) as {
+    games: Array<{ id: string; questions: Array<Record<string, unknown>> }>;
+    totalVerifiedGameXp: number;
+    dailyQuests: Array<{ id: string; completed: boolean }>;
+  };
+  assert.ok(catalogJson.games.length >= 8);
+  assert.equal(catalogJson.totalVerifiedGameXp, 0);
+  assert.equal('acceptedAnswers' in catalogJson.games[0].questions[0], false);
+
+  const startRes = await workerApp.request(
+    'http://localhost/api/v1/games/game_vocab_quest/sessions',
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${learner.token}` },
+    },
+    env
+  );
+  assert.equal(startRes.status, 201);
+  const startJson = (await startRes.json()) as {
+    session: { id: string; gameId: string; realmId: string };
+  };
+  assert.equal(startJson.session.realmId, 'word_island');
+
+  const backdated = new Date(Date.now() - 12_000).toISOString();
+  db.prepare(`UPDATE game_sessions SET started_at = ? WHERE id = ?`).run(backdated, startJson.session.id);
+
+  const submitRes = await workerApp.request(
+    `http://localhost/api/v1/games/sessions/${startJson.session.id}/submit`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learner.token}` },
+      body: JSON.stringify({
+        xp: 999999,
+        serverVerifiedXp: 999999,
+        answers: [
+          { questionId: 'vq_1', response: 'make' },
+          { questionId: 'vq_2', response: 'behind' },
+          { questionId: 'vq_3', response: 'keep' },
+          { questionId: 'vq_4', response: 'concise' },
+        ],
+      }),
+    },
+    env
+  );
+  assert.equal(submitRes.status, 200);
+  const submitJson = (await submitRes.json()) as {
+    result: { accuracyPercent: number; starsEarned: number; serverVerifiedXp: number; passed: boolean };
+    realmProgress: { realmId: string; starsEarned: number; missionsCompleted: number };
+  };
+  assert.equal(submitJson.result.accuracyPercent, 100);
+  assert.equal(submitJson.result.passed, true);
+  assert.equal(submitJson.result.starsEarned, 3);
+  assert.ok(submitJson.result.serverVerifiedXp > 0 && submitJson.result.serverVerifiedXp <= 50);
+  assert.equal(submitJson.realmProgress.starsEarned, 3);
+  assert.equal(submitJson.realmProgress.missionsCompleted, 1);
+
+  const replayRes = await workerApp.request(
+    `http://localhost/api/v1/games/sessions/${startJson.session.id}/submit`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learner.token}` },
+      body: JSON.stringify({ answers: [{ questionId: 'vq_1', response: 'make' }] }),
+    },
+    env
+  );
+  assert.equal(replayRes.status, 409);
+
+  const worldRes = await workerApp.request(
+    'http://localhost/api/v1/world/state',
+    { headers: { Authorization: `Bearer ${learner.token}` } },
+    env
+  );
+  assert.equal(worldRes.status, 200);
+  const worldJson = (await worldRes.json()) as {
+    world: { totalStarsEarned: number; totalMissionsCompleted: number; realms: Array<{ id: string }> };
+  };
+  assert.equal(worldJson.world.realms.length, 8);
+  assert.equal(worldJson.world.totalStarsEarned, 3);
+  assert.equal(worldJson.world.totalMissionsCompleted, 1);
+});
+
+test('PRD v9.0 Journey G & RBAC: SSRF-safe Content Pipeline, human review, Cron auto-publish, rollback, and least-privilege roles', async () => {
+  const { db, env } = createTestWorkerEnv();
+  const superAdmin = await registerAndVerifyUser(env, 'sa.v9@example.com', 'Super Admin');
+  db.prepare(`UPDATE users SET role = 'super_admin' WHERE id = ?`).run(superAdmin.userId);
+  const learningMgr = await registerAndVerifyUser(env, 'lm.v9@example.com', 'Learning Manager');
+  const supportAgent = await registerAndVerifyUser(env, 'support.v9@example.com', 'Support Agent');
+  const auditor = await registerAndVerifyUser(env, 'audit.v9@example.com', 'Compliance Auditor');
+
+  for (const [targetId, role] of [
+    [learningMgr.userId, 'learning_manager'],
+    [supportAgent.userId, 'support_agent'],
+    [auditor.userId, 'compliance_auditor'],
+  ] as const) {
+    const patchRes = await workerApp.request(
+      `http://localhost/api/v1/admin/users/${targetId}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${superAdmin.token}`,
+        },
+        body: JSON.stringify({ role }),
+      },
+      env
+    );
+    assert.equal(patchRes.status, 200, `assigning extended role ${role} should succeed`);
+    const patchJson = (await patchRes.json()) as { role: string };
+    assert.equal(patchJson.role, role);
+  }
+
+  const supportRead = await workerApp.request(
+    'http://localhost/api/v1/admin/content-pipeline/sources',
+    { headers: { Authorization: `Bearer ${supportAgent.token}` } },
+    env
+  );
+  assert.equal(supportRead.status, 403);
+
+  const auditorRead = await workerApp.request(
+    'http://localhost/api/v1/admin/content-pipeline/sources',
+    { headers: { Authorization: `Bearer ${auditor.token}` } },
+    env
+  );
+  assert.equal(auditorRead.status, 200);
+
+  const auditorWrite = await workerApp.request(
+    'http://localhost/api/v1/admin/content-pipeline/sources',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auditor.token}` },
+      body: JSON.stringify({
+        name: 'Blocked Auditor Source',
+        sourceType: 'licensed',
+        sourceUrl: 'https://open.example.org/feed',
+        licenseName: 'CC-BY-4.0',
+        attributionText: 'Open Partner Studio.',
+      }),
+    },
+    env
+  );
+  assert.equal(auditorWrite.status, 403);
+
+  const ssrfRes = await workerApp.request(
+    'http://localhost/api/v1/admin/content-pipeline/sources',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learningMgr.token}` },
+      body: JSON.stringify({
+        name: 'Metadata SSRF Attempt',
+        sourceType: 'licensed',
+        sourceUrl: 'https://169.254.169.254/latest/meta-data',
+        licenseName: 'CC-BY-4.0',
+        attributionText: 'Invalid source',
+      }),
+    },
+    env
+  );
+  assert.equal(ssrfRes.status, 400);
+
+  const srcRes = await workerApp.request(
+    'http://localhost/api/v1/admin/content-pipeline/sources',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learningMgr.token}` },
+      body: JSON.stringify({
+        name: 'Open CEFR Workplace Dialogues',
+        sourceType: 'licensed',
+        sourceUrl: 'https://curriculum.example.org/cefr-b1',
+        licenseName: 'CC-BY-4.0',
+        attributionText: 'Licensed under CC-BY-4.0 by Open CEFR Lab.',
+      }),
+    },
+    env
+  );
+  assert.equal(srcRes.status, 201);
+  const srcJson = (await srcRes.json()) as { source: { id: string } };
+
+  const ingestRes = await workerApp.request(
+    'http://localhost/api/v1/admin/content-pipeline/ingest',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learningMgr.token}` },
+      body: JSON.stringify({
+        sourceId: srcJson.source.id,
+        titleEn: 'Polite Deadline Negotiations (B1)',
+        titleBn: 'ভদ্রভাবে সময়সীমা আলোচনা',
+        skill: 'writing',
+        cefrLevel: 'B1',
+        contentType: 'exercise',
+        body: {
+          summaryEn: 'Clear workplace email structures for negotiating project deadlines smoothly.',
+          summaryBn: 'প্রজেক্টের সময়সীমা নিয়ে পেশাদার ইমেইল লেখার কাঠামো।',
+          exercises: [
+            {
+              promptEn: 'Could we ____ the review meeting to Thursday afternoon?',
+              acceptedAnswers: ['move', 'reschedule'],
+              explanationEn: '"Move" or "reschedule" is standard in workplace scheduling.',
+            },
+          ],
+        },
+      }),
+    },
+    env
+  );
+  assert.equal(ingestRes.status, 201);
+  const ingestJson = (await ingestRes.json()) as {
+    item: { id: string; status: string; qualityScore: number };
+  };
+  assert.equal(ingestJson.item.status, 'pending_review');
+  assert.equal(ingestJson.item.qualityScore, 100);
+
+  const approveRes = await workerApp.request(
+    `http://localhost/api/v1/admin/content-pipeline/items/${ingestJson.item.id}/transition`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learningMgr.token}` },
+      body: JSON.stringify({ action: 'approve', notes: 'Pedagogy verified.' }),
+    },
+    env
+  );
+  assert.equal(approveRes.status, 200);
+
+  const pastIso = new Date(Date.now() - 60_000).toISOString();
+  const schedRes = await workerApp.request(
+    `http://localhost/api/v1/admin/content-pipeline/items/${ingestJson.item.id}/transition`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learningMgr.token}` },
+      body: JSON.stringify({ action: 'schedule', scheduledPublishAt: pastIso, notes: 'Ready for cron.' }),
+    },
+    env
+  );
+  assert.equal(schedRes.status, 200);
+
+  const cronStats = await runWorkerScheduledMaintenance(env);
+  assert.equal(cronStats.publishedScheduledItems, 1);
+
+  const rollbackRes = await workerApp.request(
+    `http://localhost/api/v1/admin/content-pipeline/items/${ingestJson.item.id}/transition`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learningMgr.token}` },
+      body: JSON.stringify({ action: 'rollback', notes: 'Revising Bangla prompt.' }),
+    },
+    env
+  );
+  assert.equal(rollbackRes.status, 200);
+  const rollbackJson = (await rollbackRes.json()) as { item: { status: string; version: number } };
+  assert.equal(rollbackJson.item.status, 'rolled_back');
+  assert.equal(rollbackJson.item.version, 5);
+
+  const revRes = await workerApp.request(
+    `http://localhost/api/v1/admin/content-pipeline/items/${ingestJson.item.id}/revisions`,
+    { headers: { Authorization: `Bearer ${auditor.token}` } },
+    env
+  );
+  assert.equal(revRes.status, 200);
+  const revJson = (await revRes.json()) as { revisions: Array<{ action: string }> };
+  assert.ok(revJson.revisions.length >= 5);
+  assert.equal(revJson.revisions[0].action, 'rollback');
+});
+
+test('PRD v9.0 Activation: GET /api/v1/games (31 games), POST /api/v1/games/:gameId/submit (XP + DNA + replay guard), and Admin Game Edit', async () => {
+  const { db, env } = createTestWorkerEnv();
+  const learner = await registerAndVerifyUser(env, 'games31.learner@example.com', 'Games Learner');
+  const admin = await registerAndVerifyUser(env, 'games31.admin@example.com', 'Games Admin');
+  db.prepare(`UPDATE users SET role = 'super_admin' WHERE id = ?`).run(admin.userId);
+
+  // 1. Public GET /api/v1/games returns HTTP 200 JSON with all 31 games and zero leaked answers
+  const publicGamesRes = await workerApp.request('http://localhost/api/v1/games', {}, env);
+  assert.equal(publicGamesRes.status, 200);
+  const publicGamesJson = (await publicGamesRes.json()) as {
+    ok: boolean;
+    totalGames: number;
+    categoryCounts: Record<string, number>;
+    games: Array<{ id: string; questions: Array<Record<string, unknown>> }>;
+  };
+  assert.equal(publicGamesJson.ok, true);
+  assert.equal(publicGamesJson.totalGames, 31);
+  assert.equal(publicGamesJson.games.length, 31);
+  assert.deepEqual(publicGamesJson.categoryCounts, {
+    vocabulary: 7,
+    grammar: 6,
+    listening: 4,
+    reading: 4,
+    writing: 4,
+    speaking: 4,
+    mixed: 2,
+  });
+  assert.equal('acceptedAnswers' in publicGamesJson.games[0].questions[0], false);
+
+  // 2. Start a session for Vocabulary Quest, backdate started_at by 10s, and submit via POST /api/v1/games/:gameId/submit
+  const startRes = await workerApp.request(
+    'http://localhost/api/v1/games/game_vocab_quest/sessions',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learner.token}` },
+      body: JSON.stringify({}),
+    },
+    env
+  );
+  assert.equal(startRes.status, 201);
+  const startJson = (await startRes.json()) as { session: { id: string } };
+  const tenSecAgo = new Date(Date.now() - 10_000).toISOString();
+  db.prepare(`UPDATE game_sessions SET started_at = ? WHERE id = ?`).run(tenSecAgo, startJson.session.id);
+
+  const submitRes = await workerApp.request(
+    'http://localhost/api/v1/games/game_vocab_quest/submit',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learner.token}` },
+      body: JSON.stringify({
+        sessionId: startJson.session.id,
+        answers: [
+          { questionId: 'vq_1', response: 'make' },
+          { questionId: 'vq_2', response: 'behind' },
+          { questionId: 'vq_3', response: 'keep' },
+          { questionId: 'vq_4', response: 'concise' },
+        ],
+      }),
+    },
+    env
+  );
+  assert.equal(submitRes.status, 200);
+  const submitJson = (await submitRes.json()) as {
+    ok: boolean;
+    communicationDnaUpdated: boolean;
+    result: { accuracyPercent: number; passed: boolean; serverVerifiedXp: number };
+    realmProgress: { realmId: string; missionsCompleted: number };
+  };
+  assert.equal(submitJson.ok, true);
+  assert.equal(submitJson.communicationDnaUpdated, true);
+  assert.equal(submitJson.result.accuracyPercent, 100);
+  assert.equal(submitJson.result.passed, true);
+  assert.ok(submitJson.result.serverVerifiedXp > 0);
+  assert.equal(submitJson.realmProgress.realmId, 'word_island');
+  assert.equal(submitJson.realmProgress.missionsCompleted, 1);
+
+  // Verify persisted XP in canonical user_xp_events AND Communication DNA in skill_measurements
+  const xpRow = db
+    .prepare(`SELECT xp_earned FROM user_xp_events WHERE user_id = ? AND source_id = 'game_vocab_quest'`)
+    .get(learner.userId) as { xp_earned: number } | undefined;
+  assert.ok(xpRow && xpRow.xp_earned === submitJson.result.serverVerifiedXp);
+
+  const dnaRow = db
+    .prepare(`SELECT domain, score_percent, source_type FROM skill_measurements WHERE user_id = ?`)
+    .get(learner.userId) as { domain: string; score_percent: number; source_type: string } | undefined;
+  assert.ok(dnaRow && dnaRow.domain === 'vocabulary' && dnaRow.score_percent === 100 && dnaRow.source_type === 'learning_game');
+
+  // Replay attempt must be blocked with 409
+  const replayRes = await workerApp.request(
+    'http://localhost/api/v1/games/game_vocab_quest/submit',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learner.token}` },
+      body: JSON.stringify({
+        sessionId: startJson.session.id,
+        answers: [{ questionId: 'vq_1', response: 'make' }],
+      }),
+    },
+    env
+  );
+  assert.equal(replayRes.status, 409);
+
+  // 3. Admin full game edit via PATCH /api/v1/admin/games/:gameId reflects immediately in GET /api/v1/games
+  const editRes = await workerApp.request(
+    'http://localhost/api/v1/admin/games/game_vocab_quest',
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}` },
+      body: JSON.stringify({
+        titleEn: 'Vocabulary Quest Pro Edition',
+        maxXpReward: 95,
+        cefrLevel: 'B1',
+      }),
+    },
+    env
+  );
+  assert.equal(editRes.status, 200);
+  const editJson = (await editRes.json()) as {
+    game: { titleEn: string; maxXpReward: number; cefrLevel: string };
+  };
+  assert.equal(editJson.game.titleEn, 'Vocabulary Quest Pro Edition');
+  assert.equal(editJson.game.maxXpReward, 95);
+  assert.equal(editJson.game.cefrLevel, 'B1');
+
+  const afterEditCatalog = await workerApp.request('http://localhost/api/v1/games', {}, env);
+  const afterEditJson = (await afterEditCatalog.json()) as {
+    games: Array<{ id: string; titleEn: string; maxXpReward: number }>;
+  };
+  const updatedGame = afterEditJson.games.find((g) => g.id === 'game_vocab_quest');
+  assert.equal(updatedGame?.titleEn, 'Vocabulary Quest Pro Edition');
+  assert.equal(updatedGame?.maxXpReward, 95);
+});
+
+test('Enterprise Admin Control Center parity: HUD telemetry, LiveOps, Trust & Safety DM lock, Clone Game, Prompt Rollback & RBAC', async () => {
+  const { db, env } = createTestWorkerEnv();
+  const learner = await registerAndVerifyUser(env, 'ent.learner@example.com', 'Enterprise Learner');
+  const admin = await registerAndVerifyUser(env, 'ent.admin@example.com', 'Enterprise Admin');
+  db.prepare(`UPDATE users SET role = 'super_admin' WHERE id = ?`).run(admin.userId);
+
+  // 1. Strict RBAC: Learner blocked 403 on Enterprise HUD, Config, Clone, Prompts
+  const learnerHud = await workerApp.request(
+    'http://localhost/api/v1/admin/enterprise/hud',
+    { headers: { Authorization: `Bearer ${learner.token}` } },
+    env
+  );
+  assert.equal(learnerHud.status, 403);
+
+  const learnerClone = await workerApp.request(
+    'http://localhost/api/v1/admin/games/game_vocab_quest/clone',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learner.token}` },
+      body: JSON.stringify({ suffix: 'Hack' }),
+    },
+    env
+  );
+  assert.equal(learnerClone.status, 403);
+
+  // 2. Super Admin HUD returns honest real database aggregates
+  const adminHudRes = await workerApp.request(
+    'http://localhost/api/v1/admin/enterprise/hud',
+    { headers: { Authorization: `Bearer ${admin.token}` } },
+    env
+  );
+  assert.equal(adminHudRes.status, 200);
+  const adminHudJson = (await adminHudRes.json()) as {
+    ok: boolean;
+    hud: {
+      learnersByCefr: Array<{ level: string; count: number }>;
+      gameFunnel: { totalGamesPublished: number; sessionsCompleted: number };
+      safetyCounters: { activePromptVersions: number };
+    };
+  };
+  assert.equal(adminHudJson.ok, true);
+  assert.equal(adminHudJson.hud.learnersByCefr.length, 7);
+  assert.ok(adminHudJson.hud.gameFunnel.totalGamesPublished >= 31);
+  assert.equal(adminHudJson.hud.gameFunnel.sessionsCompleted, 0);
+
+  // 3. Trust & Safety policy update hard-locks communityDirectMessagingEnabled = false + writes audit log
+  const safetyRes = await workerApp.request(
+    'http://localhost/api/v1/admin/enterprise/config/trust_safety',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}` },
+      body: JSON.stringify({
+        data: {
+          communityDirectMessagingEnabled: true,
+          bannedWords: ['scam', 'phishing', 'spam'],
+          postsPerHourLimit: 10,
+          turnstileRequiredOnAuth: true,
+          turnstileRequiredOnCommunity: true,
+          autoHideReportThreshold: 2,
+        },
+      }),
+    },
+    env
+  );
+  assert.equal(safetyRes.status, 200);
+  const safetyJson = (await safetyRes.json()) as {
+    data: { communityDirectMessagingEnabled: boolean; bannedWords: string[] };
+  };
+  assert.equal(safetyJson.data.communityDirectMessagingEnabled, false);
+  assert.deepEqual(safetyJson.data.bannedWords, ['scam', 'phishing', 'spam']);
+
+  // 4. Clone Learning Game creates draft copy in D1 learning_games + audit log
+  const cloneRes = await workerApp.request(
+    'http://localhost/api/v1/admin/games/game_vocab_quest/clone',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}` },
+      body: JSON.stringify({ suffix: 'Sprint' }),
+    },
+    env
+  );
+  assert.equal(cloneRes.status, 201);
+  const cloneJson = (await cloneRes.json()) as {
+    game: { id: string; titleEn: string; publishedStatus: string };
+  };
+  assert.match(cloneJson.game.titleEn, /\(Sprint\)$/);
+  assert.equal(cloneJson.game.publishedStatus, 'draft');
+
+  // 5. Versioned Prompt creation + 1-click rollback activation
+  const createPromptRes = await workerApp.request(
+    'http://localhost/api/v1/admin/enterprise/prompts',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}` },
+      body: JSON.stringify({
+        promptKey: 'speaking_evaluate',
+        version: 'speaking-eval-v3.5',
+        systemPrompt: 'Provide accent-fair feedback focused on intelligibility and Bangla clarity.',
+        modelTarget: 'gemini-2.5-flash',
+        notes: 'Accent fairness tuning',
+        activateNow: true,
+      }),
+    },
+    env
+  );
+  assert.equal(createPromptRes.status, 201);
+  const createPromptJson = (await createPromptRes.json()) as {
+    prompt: { id: string; isActive: boolean };
+    prompts: Array<{ id: string; version: string; isActive: boolean }>;
+  };
+  assert.equal(createPromptJson.prompt.isActive, true);
+
+  const rollbackRes = await workerApp.request(
+    'http://localhost/api/v1/admin/enterprise/prompts/pv_speaking_v3_2/activate',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}` },
+      body: JSON.stringify({}),
+    },
+    env
+  );
+  assert.equal(rollbackRes.status, 200);
+  const rollbackJson = (await rollbackRes.json()) as {
+    prompts: Array<{ id: string; isActive: boolean }>;
+  };
+  assert.equal(rollbackJson.prompts.find((p) => p.id === 'pv_speaking_v3_2')?.isActive, true);
+  assert.equal(
+    rollbackJson.prompts.find((p) => p.id === createPromptJson.prompt.id)?.isActive,
+    false
+  );
+
+  // 6. Verify immutable audit_logs captured enterprise mutations
+  const auditCount = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM audit_logs WHERE action IN ('admin.enterprise.trust_safety.updated', 'admin.game.cloned', 'admin.ai_prompt.version_created', 'admin.ai_prompt.activated_rollback')`
+    )
+    .get() as { cnt: number };
+  assert.equal(auditCount.cnt, 4);
+});
+
+test('Flagship UX Live Fresh Today Feed & 1-Click Admin Daily Drop RBAC + Promotion', async () => {
+  const { db, env } = createTestWorkerEnv();
+  const learner = await registerAndVerifyUser(env, 'fresh.learner@example.com', 'Fresh Learner');
+  const admin = await registerAndVerifyUser(env, 'fresh.admin@example.com', 'Fresh Admin');
+  db.prepare(`UPDATE users SET role = 'super_admin' WHERE id = ?`).run(admin.userId);
+
+  // 1. Learner fetches Fresh Today feed for Japanese
+  const jaRes = await workerApp.request('http://localhost/api/v1/content/fresh-today?targetLang=ja', {}, env);
+  assert.equal(jaRes.status, 200);
+  const jaJson = (await jaRes.json()) as {
+    ok: boolean;
+    feed: {
+      targetLang: string;
+      vocabDrops: Array<{ word: string }>;
+      dailyStory: { id: string; titleEn: string; sourceBadge: string };
+      rotatingBossGameId: string;
+    };
+  };
+  assert.equal(jaJson.ok, true);
+  assert.equal(jaJson.feed.targetLang, 'ja');
+  assert.equal(jaJson.feed.vocabDrops.length, 3);
+  assert.ok(jaJson.feed.rotatingBossGameId.length > 0);
+
+  // 2. Learner is forbidden (403) from triggering 1-Click Admin Daily Drop
+  const forbiddenDrop = await workerApp.request(
+    'http://localhost/api/v1/admin/content-pipeline/generate-daily',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${learner.token}` },
+      body: JSON.stringify({ targetLang: 'en', cefrLevel: 'B1' }),
+    },
+    env
+  );
+  assert.equal(forbiddenDrop.status, 403);
+
+  // 3. Admin triggers 1-Click Daily Drop -> 201 + audit_logs + immediately promoted on fresh-today
+  const adminDrop = await workerApp.request(
+    'http://localhost/api/v1/admin/content-pipeline/generate-daily',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin.token}` },
+      body: JSON.stringify({ targetLang: 'en', cefrLevel: 'B1' }),
+    },
+    env
+  );
+  assert.equal(adminDrop.status, 201);
+  const dropJson = (await adminDrop.json()) as {
+    ok: boolean;
+    item: { id: string; status: string; titleEn: string };
+  };
+  assert.equal(dropJson.ok, true);
+  assert.equal(dropJson.item.status, 'published');
+
+  const auditRow = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM audit_logs WHERE action = 'admin.content_pipeline.daily_drop_published'`)
+    .get() as { cnt: number };
+  assert.equal(auditRow.cnt, 1);
+
+  const promotedRes = await workerApp.request('http://localhost/api/v1/content/fresh-today?targetLang=en', {}, env);
+  assert.equal(promotedRes.status, 200);
+  const promotedJson = (await promotedRes.json()) as {
+    feed: {
+      pipelinePublishedCount: number;
+      dailyStory: { id: string; sourceAttribution: string };
+    };
+  };
+  assert.equal(promotedJson.feed.dailyStory.id, `pipeline_${dropJson.item.id}`);
+  assert.ok(promotedJson.feed.pipelinePublishedCount >= 1);
+  assert.ok(promotedJson.feed.dailyStory.sourceAttribution.length > 0);
+});
 
 

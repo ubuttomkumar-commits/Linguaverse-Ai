@@ -3,9 +3,12 @@ import type { SessionJwtPayload } from '../types';
 /**
  * Pure Web Crypto API security primitives for Cloudflare Workers (zero Node-only dependencies)
  * - PBKDF2-SHA256 password hashing
- * - SHA-256 OTP & token hashing
+ * - Cryptographically uniform 6-digit OTP generation (rejection sampling)
+ * - Purpose-scoped SHA-256 OTP & token hashing with constant-time comparison
  * - HMAC-SHA256 JWT signing & verification
  */
+
+const UINT32_MAX_UNBIASED_OTP = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000;
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes)
@@ -52,10 +55,18 @@ export function generateSaltHex(byteLength = 16): string {
   return toHex(bytes);
 }
 
+/**
+ * Generates a cryptographically secure, uniformly distributed 6-digit numeric OTP
+ * using rejection sampling to eliminate modulo bias.
+ */
 export function generateSixDigitOtp(): string {
   const arr = new Uint32Array(1);
-  crypto.getRandomValues(arr);
-  return (arr[0] % 1_000_000).toString().padStart(6, '0');
+  while (true) {
+    crypto.getRandomValues(arr);
+    if (arr[0] < UINT32_MAX_UNBIASED_OTP) {
+      return (arr[0] % 1_000_000).toString().padStart(6, '0');
+    }
+  }
 }
 
 export async function sha256Hex(value: string): Promise<string> {
@@ -63,8 +74,30 @@ export async function sha256Hex(value: string): Promise<string> {
   return toHex(new Uint8Array(digest));
 }
 
+export type WorkerOtpPurpose = 'email_verification' | 'password_reset';
+
+export async function hashScopedOtp(
+  email: string,
+  code: string,
+  purpose: WorkerOtpPurpose
+): Promise<string> {
+  const tag = purpose === 'password_reset' ? 'lv_pw_reset_otp_v1' : 'lv_otp_v5';
+  return sha256Hex(`${email.trim().toLowerCase()}::${code.trim()}::${tag}`);
+}
+
 export async function hashOtp(email: string, code: string): Promise<string> {
-  return sha256Hex(`${email.trim().toLowerCase()}::${code.trim()}::lv_otp_v5`);
+  return hashScopedOtp(email, code, 'email_verification');
+}
+
+export function timingSafeHexEqual(a: string, b: string): boolean {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || a.length === 0) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 export async function hashPasswordPbkdf2(
@@ -103,12 +136,7 @@ export async function verifyPasswordPbkdf2(
   const parts = storedHash.split('$');
   const iterations = Number(parts[1]) || 100_000;
   const expected = await hashPasswordPbkdf2(password, saltHex, iterations);
-  if (expected.length !== storedHash.length) return false;
-  let diff = 0;
-  for (let i = 0; i < expected.length; i++) {
-    diff |= expected.charCodeAt(i) ^ storedHash.charCodeAt(i);
-  }
-  return diff === 0;
+  return timingSafeHexEqual(expected, storedHash);
 }
 
 export async function signSessionJwt(
@@ -157,13 +185,7 @@ export async function verifySessionJwt(
       new TextEncoder().encode(signingInput)
     );
     const expectedB64 = base64UrlEncode(new Uint8Array(expectedSig));
-    if (expectedB64.length !== sigB64.length) return null;
-
-    let diff = 0;
-    for (let i = 0; i < expectedB64.length; i++) {
-      diff |= expectedB64.charCodeAt(i) ^ sigB64.charCodeAt(i);
-    }
-    if (diff !== 0) return null;
+    if (!timingSafeHexEqual(expectedB64, sigB64)) return null;
 
     const parsed = JSON.parse(base64UrlDecodeToString(payloadB64)) as SessionJwtPayload;
     if (!parsed.sub || !parsed.sid || !parsed.exp) return null;

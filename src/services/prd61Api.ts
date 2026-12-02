@@ -22,6 +22,13 @@ import type {
   PersistedUserNotification,
   UserNotificationPreferences,
 } from '../domain/notificationsEngine';
+import type {
+  BanglaBridgeEvaluationResult,
+  BanglaBridgeExercise,
+  BanglaBridgePattern,
+  BridgeExplanationMode,
+  BridgeRegister,
+} from '../domain/banglaBridgeEngine';
 
 export type WritingModeDefinition = (typeof WRITING_MODES)[number];
 export type IeltsPracticeTask = IeltsExamTask;
@@ -358,4 +365,27 @@ export async function markNotificationAsRead(notificationId: string): Promise<{ 
   );
   invalidateNotificationsCache();
   return result;
+}
+
+// ============================================================================
+// 6. Bangla-to-English Learning Bridge (PRD v6.1 §31 & v9.0 §5.8)
+// ============================================================================
+export function fetchBanglaBridgeCatalog(): Promise<{
+  patterns: BanglaBridgePattern[];
+  exercises: BanglaBridgeExercise[];
+}> {
+  return prd61FetchJson('/api/v1/bangla-bridge/catalog');
+}
+
+export function evaluateBanglaBridge(payload: {
+  banglaText: string;
+  learnerAttemptEn?: string;
+  targetRegister: BridgeRegister;
+  explanationMode: BridgeExplanationMode;
+  exerciseId?: string;
+}): Promise<{ result: BanglaBridgeEvaluationResult }> {
+  return prd61FetchJson('/api/v1/bangla-bridge/evaluate', {
+    method: 'POST',
+    body: payload,
+  });
 }

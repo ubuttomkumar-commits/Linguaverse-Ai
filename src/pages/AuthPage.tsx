@@ -32,16 +32,17 @@ interface AuthPageProps {
 
 export function AuthPage({ mode }: AuthPageProps) {
   const { lang } = useLanguage();
-  const { isHydrating, user, profile, login, register } = useAuth();
+  const { isHydrating, user, login, register } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const prefersReduced = useReducedMotion();
 
   const planParam = searchParams.get('plan');
+  const emailParam = searchParams.get('email')?.trim() ?? '';
   const selectedPlan: SubscriptionPlan = planParam === 'pro' ? 'pro' : 'free';
 
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(emailParam);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -53,9 +54,20 @@ export function AuthPage({ mode }: AuthPageProps) {
 
   const [fieldErrors, setFieldErrors] = useState<AuthValidationErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
+  const [serverErrorCode, setServerErrorCode] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [focusedField, setFocusedField] = useState<string | null>(null);
   const [authSucceeded, setAuthSucceeded] = useState(false);
+
+  // Sync email query parameter and clear stale validation errors when switching login/register modes
+  useEffect(() => {
+    setFieldErrors({});
+    setServerError(null);
+    setServerErrorCode(null);
+    if (emailParam) {
+      setEmail(emailParam);
+    }
+  }, [mode, emailParam]);
 
   // Redirect already-signed-in visitors without interrupting an active portal-opening transition
   useEffect(() => {
@@ -64,12 +76,8 @@ export function AuthPage({ mode }: AuthPageProps) {
       navigate('/verify-email', { replace: true });
       return;
     }
-    if (profile && !profile.onboardingCompleted) {
-      navigate('/onboarding', { replace: true });
-      return;
-    }
     navigate('/app', { replace: true });
-  }, [isHydrating, isSubmitting, authSucceeded, user, profile, navigate]);
+  }, [isHydrating, isSubmitting, authSucceeded, user, navigate]);
 
   const portalState: PortalVisualState = authSucceeded
     ? 'success'
@@ -83,6 +91,7 @@ export function AuthPage({ mode }: AuthPageProps) {
 
   const clearFieldError = (key: keyof AuthValidationErrors) => {
     setServerError(null);
+    setServerErrorCode(null);
     setFieldErrors((prev) => {
       if (!prev[key]) return prev;
       const next = { ...prev };
@@ -94,6 +103,7 @@ export function AuthPage({ mode }: AuthPageProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setServerError(null);
+    setServerErrorCode(null);
 
     const validationErrors =
       mode === 'register'
@@ -115,7 +125,7 @@ export function AuthPage({ mode }: AuthPageProps) {
       if (mode === 'register') {
         const created = await register({
           name: name.trim(),
-          email: email.trim(),
+          email: email.trim().toLowerCase(),
           password,
           plan: selectedPlan,
         });
@@ -128,7 +138,7 @@ export function AuthPage({ mode }: AuthPageProps) {
         );
       } else {
         const loggedIn = await login({
-          email: email.trim(),
+          email: email.trim().toLowerCase(),
           password,
           rememberMe,
         });
@@ -141,13 +151,19 @@ export function AuthPage({ mode }: AuthPageProps) {
         );
       }
     } catch (err) {
-      setServerError(
+      const apiErr = err as Error & { status?: number; code?: string };
+      const message =
         err instanceof Error
           ? err.message
           : lang === 'bn'
             ? 'অথেনটিকেশন ব্যর্থ হয়েছে। আবার চেষ্টা করুন।'
-            : 'Authentication failed. Please check your credentials and try again.'
-      );
+            : 'Authentication failed. Please check your credentials and try again.';
+      const isDuplicateEmail =
+        apiErr.code === 'EMAIL_EXISTS' ||
+        apiErr.status === 409 ||
+        /already exists/i.test(message);
+      setServerErrorCode(isDuplicateEmail ? 'EMAIL_EXISTS' : apiErr.code ?? null);
+      setServerError(message);
       setIsSubmitting(false);
     }
   };
@@ -216,14 +232,38 @@ export function AuthPage({ mode }: AuthPageProps) {
           <motion.div
             key="auth-error"
             role="alert"
+            data-testid="auth-server-error"
             initial={prefersReduced ? false : { opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.18 }}
-            className="mt-5 flex items-start gap-2.5 rounded-xl border border-rose-500/45 bg-rose-950/40 p-3.5 text-sm text-rose-200"
+            className="mt-5 rounded-xl border border-rose-500/45 bg-rose-950/40 p-3.5 text-sm text-rose-200"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
-            <span>{serverError}</span>
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p>{serverError}</p>
+                {mode === 'register' && serverErrorCode === 'EMAIL_EXISTS' && (
+                  <div
+                    data-testid="duplicate-email-recovery-actions"
+                    className="mt-2.5 flex flex-wrap items-center gap-2"
+                  >
+                    <Link
+                      to={`/login?email=${encodeURIComponent(email.trim().toLowerCase())}`}
+                      className="inline-flex min-h-[34px] items-center rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-[#7DD3FC] transition-colors hover:bg-cyan-500/25 hover:text-white"
+                    >
+                      {lang === 'bn' ? 'এই ইমেইল দিয়ে লগইন করুন' : 'Sign in instead'}
+                    </Link>
+                    <Link
+                      to={`/forgot-password?email=${encodeURIComponent(email.trim().toLowerCase())}`}
+                      className="inline-flex min-h-[34px] items-center rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      {lang === 'bn' ? 'পাসওয়ার্ড রিসেট করুন' : 'Reset password'}
+                    </Link>
+                  </div>
+                )}
+              </div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

@@ -25,8 +25,10 @@ const MIGRATIONS = [
   'migrations/0004_prd61_examinations_labs_providers.sql',
   'migrations/0005_performance_indexes.sql',
   'migrations/0006_global_query_indexes.sql',
+  'migrations/0007_prd90_games_world_content_pipeline.sql',
 ];
 const ROLLBACKS = [
+  'db/rollbacks/ROLLBACK_0007_prd90_games_world_content_pipeline.sql',
   'db/rollbacks/ROLLBACK_0006_global_query_indexes.sql',
   'db/rollbacks/ROLLBACK_0005_performance_indexes.sql',
   'db/rollbacks/ROLLBACK_0004_prd61_examinations_labs_providers.sql',
@@ -80,7 +82,11 @@ assertOk(freshFk.length === 0, `Fresh DB PRAGMA foreign_key_check found ${freshF
 
 const promptCount = freshDb.prepare('SELECT COUNT(*) AS cnt FROM prompt_versions').get().cnt;
 const settingsCount = freshDb.prepare('SELECT COUNT(*) AS cnt FROM system_settings').get().cnt;
+const seededGamesCount = freshDb.prepare('SELECT COUNT(*) AS cnt FROM learning_games').get().cnt;
+const seededSourcesCount = freshDb.prepare('SELECT COUNT(*) AS cnt FROM content_sources').get().cnt;
 assertOk(promptCount >= 3 && settingsCount >= 4, 'Reference seed did not populate baseline prompt_versions/system_settings');
+assertOk(seededGamesCount >= 31, `Reference seed must populate >= 31 learning_games, found ${seededGamesCount}`);
+assertOk(seededSourcesCount >= 2, `Reference seed must populate >= 2 content_sources, found ${seededSourcesCount}`);
 
 const migratedTables = listTables(freshDb);
 
@@ -158,6 +164,8 @@ console.log(
       integrityCheck: 'ok',
       foreignKeyViolations: 0,
       seedIdempotent: true,
+      seededGamesCount,
+      seededSourcesCount,
       existingSchemaUpgradePreservedData: true,
       rollbackPreservedUsers: true,
     },

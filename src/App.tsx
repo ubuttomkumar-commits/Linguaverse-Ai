@@ -33,6 +33,10 @@ const routeChunkLoaders = {
   '/app/settings': () => import('./pages/learner/SettingsPage'),
   '/app/ielts': () => import('./pages/learner/IeltsPrepPage'),
   '/app/writing': () => import('./pages/learner/WritingAndLabsPage'),
+  '/app/games': () => import('./pages/learner/GamesArcadePage'),
+  '/app/world': () => import('./pages/learner/LearningWorldPage'),
+  '/app/reader': () => import('./pages/learner/ImmersionReaderPage'),
+  '/app/beginner': () => import('./pages/learner/ZeroToFluencyPage'),
   '/admin': () => import('./pages/admin/AdminControlCenterPage'),
 } as const;
 
@@ -107,6 +111,18 @@ const IeltsPrepPage = lazy(() =>
 const WritingAndLabsPage = lazy(() =>
   routeChunkLoaders['/app/writing']().then((m) => ({ default: m.WritingAndLabsPage }))
 );
+const GamesArcadePage = lazy(() =>
+  routeChunkLoaders['/app/games']().then((m) => ({ default: m.GamesArcadePage }))
+);
+const LearningWorldPage = lazy(() =>
+  routeChunkLoaders['/app/world']().then((m) => ({ default: m.LearningWorldPage }))
+);
+const ImmersionReaderPage = lazy(() =>
+  routeChunkLoaders['/app/reader']().then((m) => ({ default: m.ImmersionReaderPage }))
+);
+const ZeroToFluencyPage = lazy(() =>
+  routeChunkLoaders['/app/beginner']().then((m) => ({ default: m.ZeroToFluencyPage }))
+);
 const AdminControlCenterPage = lazy(() =>
   routeChunkLoaders['/admin']().then((m) => ({
     default: m.AdminControlCenterPage,
@@ -168,15 +184,12 @@ function RequireAuth({
 }
 
 function PublicOnlyAuth({ children }: { children: React.ReactNode }) {
-  const { isHydrating, user, profile } = useAuth();
+  const { isHydrating, user } = useAuth();
 
   if (isHydrating) return <LoadingScreen />;
   if (user) {
     if (user.emailVerified === false) {
       return <Navigate to="/verify-email" replace />;
-    }
-    if (profile && !profile.onboardingCompleted) {
-      return <Navigate to="/onboarding" replace />;
     }
     return <Navigate to="/app" replace />;
   }
@@ -215,7 +228,7 @@ function AppRoutes() {
       <Route
         path="/diagnostic"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <DiagnosticPage />
           </RequireAuth>
         }
@@ -225,7 +238,7 @@ function AppRoutes() {
       <Route
         path="/app"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <LearnerHomePage />
           </RequireAuth>
         }
@@ -233,7 +246,7 @@ function AppRoutes() {
       <Route
         path="/app/learn"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <AcademyPage />
           </RequireAuth>
         }
@@ -241,7 +254,7 @@ function AppRoutes() {
       <Route
         path="/app/learn/course/:courseId"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <CourseDetailPage />
           </RequireAuth>
         }
@@ -249,7 +262,7 @@ function AppRoutes() {
       <Route
         path="/app/learn/:lessonId"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <LessonPlayerPage />
           </RequireAuth>
         }
@@ -257,7 +270,23 @@ function AppRoutes() {
       <Route
         path="/app/speak"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
+            <SpeakStudioPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/app/speaking"
+        element={
+          <RequireAuth>
+            <SpeakStudioPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/app/tutor"
+        element={
+          <RequireAuth>
             <SpeakStudioPage />
           </RequireAuth>
         }
@@ -265,7 +294,7 @@ function AppRoutes() {
       <Route
         path="/app/improve"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <ImprovePage />
           </RequireAuth>
         }
@@ -273,7 +302,7 @@ function AppRoutes() {
       <Route
         path="/app/progress"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <ProgressPage />
           </RequireAuth>
         }
@@ -281,7 +310,15 @@ function AppRoutes() {
       <Route
         path="/app/transfer-lab"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
+            <TransferLabPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/app/transfer"
+        element={
+          <RequireAuth>
             <TransferLabPage />
           </RequireAuth>
         }
@@ -289,7 +326,7 @@ function AppRoutes() {
       <Route
         path="/app/replay"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <CommunicationReplayPage />
           </RequireAuth>
         }
@@ -297,7 +334,7 @@ function AppRoutes() {
       <Route
         path="/app/vocabulary"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <VocabularyPage />
           </RequireAuth>
         }
@@ -305,7 +342,7 @@ function AppRoutes() {
       <Route
         path="/app/community"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <CommunityPage />
           </RequireAuth>
         }
@@ -313,7 +350,7 @@ function AppRoutes() {
       <Route
         path="/app/achievements"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <AchievementsPage />
           </RequireAuth>
         }
@@ -321,7 +358,7 @@ function AppRoutes() {
       <Route
         path="/app/subscription"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <SubscriptionPage />
           </RequireAuth>
         }
@@ -329,7 +366,7 @@ function AppRoutes() {
       <Route
         path="/app/settings"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <SettingsPage />
           </RequireAuth>
         }
@@ -337,7 +374,7 @@ function AppRoutes() {
       <Route
         path="/app/ielts"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <IeltsPrepPage />
           </RequireAuth>
         }
@@ -345,8 +382,40 @@ function AppRoutes() {
       <Route
         path="/app/writing"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <WritingAndLabsPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/app/games"
+        element={
+          <RequireAuth>
+            <GamesArcadePage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/app/world"
+        element={
+          <RequireAuth>
+            <LearningWorldPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/app/reader"
+        element={
+          <RequireAuth>
+            <ImmersionReaderPage />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/app/beginner"
+        element={
+          <RequireAuth>
+            <ZeroToFluencyPage />
           </RequireAuth>
         }
       />
@@ -355,7 +424,7 @@ function AppRoutes() {
       <Route
         path="/admin"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <AdminControlCenterPage />
           </RequireAuth>
         }
@@ -363,7 +432,7 @@ function AppRoutes() {
       <Route
         path="/app/admin"
         element={
-          <RequireAuth requireOnboarding>
+          <RequireAuth>
             <AdminControlCenterPage />
           </RequireAuth>
         }
@@ -375,6 +444,9 @@ function AppRoutes() {
       <Route path="/improve" element={<Navigate to="/app/improve" replace />} />
       <Route path="/progress" element={<Navigate to="/app/progress" replace />} />
       <Route path="/transfer-lab" element={<Navigate to="/app/transfer-lab" replace />} />
+      <Route path="/transfer" element={<Navigate to="/app/transfer" replace />} />
+      <Route path="/speaking" element={<Navigate to="/app/speaking" replace />} />
+      <Route path="/tutor" element={<Navigate to="/app/tutor" replace />} />
       <Route path="/replay" element={<Navigate to="/app/replay" replace />} />
       <Route path="/vocabulary" element={<Navigate to="/app/vocabulary" replace />} />
       <Route path="/community" element={<Navigate to="/app/community" replace />} />
@@ -383,6 +455,11 @@ function AppRoutes() {
       <Route path="/settings" element={<Navigate to="/app/settings" replace />} />
       <Route path="/ielts" element={<Navigate to="/app/ielts" replace />} />
       <Route path="/writing" element={<Navigate to="/app/writing" replace />} />
+      <Route path="/games" element={<Navigate to="/app/games" replace />} />
+      <Route path="/world" element={<Navigate to="/app/world" replace />} />
+      <Route path="/reader" element={<Navigate to="/app/reader" replace />} />
+      <Route path="/beginner" element={<Navigate to="/app/beginner" replace />} />
+      <Route path="/bangla-bridge" element={<Navigate to="/app/writing?tab=bangla_bridge" replace />} />
 
       {/* Fallback */}
       <Route path="*" element={<Navigate to="/" replace />} />

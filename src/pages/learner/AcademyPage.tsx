@@ -22,6 +22,10 @@ import {
 import { LearnerShell } from '../../components/layout/LearnerShell';
 import { AcademyUniverseHero } from '../../components/academy/AcademyUniverseHero';
 import { CourseArtworkCard } from '../../components/academy/CourseArtworkCard';
+import {
+  WindingSkillTreePath,
+  type SkillTreeNode,
+} from '../../components/academy/WindingSkillTreePath';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { getAllCourses } from '../../domain/curriculumData';
@@ -233,6 +237,39 @@ export function AcademyPage() {
     };
   }, [courseSummaries, lessonMastery]);
 
+  const skillTreeNodes = useMemo<SkillTreeNode[]>(() => {
+    const flattened: SkillTreeNode[] = [];
+    let foundCurrent = false;
+    for (const course of courses) {
+      for (const mod of course.modules) {
+        for (const lesson of mod.lessons) {
+          const m = lessonMastery[lesson.id];
+          const masteryPercent = m?.masteryPercent ?? 0;
+          const isCompleted =
+            masteryPercent >= 40 ||
+            lessonAttempts.some((a) => a.lessonId === lesson.id && a.completedAt != null);
+          let status: SkillTreeNode['status'] = 'available';
+          if (isCompleted) {
+            status = 'completed';
+          } else if (!foundCurrent) {
+            status = 'current';
+            foundCurrent = true;
+          }
+          flattened.push({
+            lessonId: lesson.id,
+            titleEn: lesson.titleEn,
+            titleBn: lesson.titleBn,
+            cefrLevel: course.cefrRange,
+            courseTitleEn: course.titleEn,
+            status,
+            masteryPercent,
+          });
+        }
+      }
+    }
+    return flattened;
+  }, [courses, lessonMastery, lessonAttempts]);
+
   const hasActiveFilters =
     filters.searchQuery.trim() !== '' ||
     filters.category !== 'all' ||
@@ -291,6 +328,9 @@ export function AcademyPage() {
           averageMasteryPercent={aggregateStats.averageMasteryPercent}
           onExploreCourses={scrollToCatalog}
         />
+
+        {/* 1b. Interactive Winding CEFR Skill-Tree Map */}
+        <WindingSkillTreePath lang={lang} nodes={skillTreeNodes} />
 
         {/* 2. Continue Learning Spotlight */}
         {continueTarget && (

@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -12,6 +12,10 @@ import {
 import { useLanguage } from '../../i18n/LanguageContext';
 import type { MistakeMemoryOverview } from '../../domain/mistakeAnalyticsEngine';
 import type { MistakeMemoryItem } from '../../types/domain';
+import {
+  readLiteModePreference,
+  saveLiteModePreference,
+} from '../../domain/learningWorldEngine';
 
 interface MistakeBrainHeroProps {
   overview: MistakeMemoryOverview;
@@ -30,10 +34,11 @@ export function MistakeBrainHero({
 }: MistakeBrainHeroProps) {
   const { lang } = useLanguage();
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const [liteMode, setLiteMode] = useState<boolean>(() => readLiteModePreference());
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = stageRef.current;
-    if (!el) return;
+    if (!el || liteMode) return;
     if (
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -209,6 +214,32 @@ export function MistakeBrainHero({
               <Sparkles className="h-4 w-4 text-[#00D9FF]" aria-hidden="true" />
               <span>{lang === 'bn' ? 'AI কোচকে জিজ্ঞাসা করুন' : 'Ask AI Coach'}</span>
             </button>
+
+            <button
+              type="button"
+              data-testid="improve-lite-mode-toggle"
+              aria-pressed={liteMode}
+              onClick={() => {
+                const next = !liteMode;
+                setLiteMode(next);
+                saveLiteModePreference(next);
+              }}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                liteMode
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                  : 'border-slate-700 bg-[#0A1438]/70 text-slate-300 hover:text-white'
+              }`}
+            >
+              <span>
+                {liteMode
+                  ? lang === 'bn'
+                    ? 'লাইট মোড: চালু'
+                    : 'Lite Mode: On'
+                  : lang === 'bn'
+                    ? 'লাইট মোড'
+                    : 'Lite Mode'}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -220,28 +251,30 @@ export function MistakeBrainHero({
         >
           <div
             ref={stageRef}
-            className="lv-parallax-stage relative flex w-full max-w-[460px] flex-col items-center justify-center py-2 sm:py-4"
+            className={`${liteMode ? '' : 'lv-parallax-stage '}relative flex w-full max-w-[460px] flex-col items-center justify-center py-2 sm:py-4`}
           >
             {/* 3D Orbiting Holographic Stage */}
             <div className="relative flex h-[270px] w-[270px] items-center justify-center sm:h-[310px] sm:w-[310px]">
               {/* Volumetric Back Glow */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-6 rounded-full bg-[radial-gradient(circle,rgba(0,217,255,0.34)_0%,rgba(135,59,255,0.24)_45%,rgba(5,9,31,0)_74%)] blur-2xl lv-holo-pulse"
-              />
+              {!liteMode && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-6 rounded-full bg-[radial-gradient(circle,rgba(0,217,255,0.34)_0%,rgba(135,59,255,0.24)_45%,rgba(5,9,31,0)_74%)] blur-2xl lv-holo-pulse"
+                />
+              )}
 
               {/* Tilted 3D Holographic Orbit Rings */}
               <div
                 aria-hidden="true"
-                className="lv-orbit-ring pointer-events-none absolute h-[250px] w-[250px] rounded-full border border-cyan-400/45 shadow-[0_0_24px_rgba(0,217,255,0.26)] sm:h-[285px] sm:w-[285px]"
+                className={`${liteMode ? '' : 'lv-orbit-ring '}pointer-events-none absolute h-[250px] w-[250px] rounded-full border border-cyan-400/45 shadow-[0_0_24px_rgba(0,217,255,0.26)] sm:h-[285px] sm:w-[285px]`}
               />
               <div
                 aria-hidden="true"
-                className="lv-orbit-ring-rev pointer-events-none absolute h-[210px] w-[210px] rounded-full border border-dashed border-violet-400/50 shadow-[0_0_20px_rgba(135,59,255,0.28)] sm:h-[242px] sm:w-[242px]"
+                className={`${liteMode ? '' : 'lv-orbit-ring-rev '}pointer-events-none absolute h-[210px] w-[210px] rounded-full border border-dashed border-violet-400/50 shadow-[0_0_20px_rgba(135,59,255,0.28)] sm:h-[242px] sm:w-[242px]`}
               />
               <div
                 aria-hidden="true"
-                className="lv-orbit-ring-outer pointer-events-none absolute h-[278px] w-[278px] rounded-full border border-fuchsia-400/20 sm:h-[312px] sm:w-[312px]"
+                className={`${liteMode ? '' : 'lv-orbit-ring-outer '}pointer-events-none absolute h-[278px] w-[278px] rounded-full border border-fuchsia-400/20 sm:h-[312px] sm:w-[312px]`}
               />
 
               {/* Holographic Base Pedestal */}
@@ -260,7 +293,7 @@ export function MistakeBrainHero({
                     ? '৩ডি গ্লোয়িং নিউরাল ব্রেইন এবং স্মৃতি নেটওয়ার্ক ভিজ্যুয়ালাইজেশন'
                     : '3D glowing AI neural brain and memory network visualization'
                 }
-                className="lv-holo-float relative z-10 h-[230px] w-[245px] drop-shadow-[0_0_26px_rgba(0,217,255,0.34)] sm:h-[260px] sm:w-[275px]"
+                className={`${liteMode ? '' : 'lv-holo-float '}relative z-10 h-[230px] w-[245px] drop-shadow-[0_0_26px_rgba(0,217,255,0.34)] sm:h-[260px] sm:w-[275px]`}
               >
                 <defs>
                   <linearGradient id="brainRimCyanViolet" x1="0%" y1="0%" x2="100%" y2="100%">

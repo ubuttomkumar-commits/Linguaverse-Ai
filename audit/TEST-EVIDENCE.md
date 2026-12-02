@@ -1,14 +1,22 @@
-# LINGUAVERSE AI — Verification & Test Evidence Log (Full PRD v6.1)
+# LINGUAVERSE AI — Verification & Test Evidence Log (PRD v6.1 → v9.0)
 
-**Verification Date:** 2026-11-27  
-**Environment:** Local Node.js + Express (`http://localhost:3000`), Node 22 built-in `node:sqlite` (real SQLite D1 harness), Vite production bundler, Bun audit, and headless Chromium via `playwright-cli`.
+**Latest Verification Date:** 2026-11-29 (PRD v9.0 Full A-to-Z Audit, Build, Test & Deployment Verification)  
+**Environment:** Local Node.js + Express (`http://localhost:3000`), Node 22 built-in `node:sqlite` (real SQLite D1 harness), Vite production bundler (`dist/` + `dist-admin/`), Bun audit, and headless Chromium via `playwright-cli`.
+
+### Latest Verified Checkpoint (2026-11-29 — Ultimate Global Edition)
+- **Automated Suite (`npm test`):** **261 / 261 PASS** (`0` failed, `0` skipped across `13` suites; includes Immersion Reader, Zero-to-Fluency Beginner Studio, Streak Freeze Protection, Turnstile policy, PWA `offlineSyncQueue`, Weekly Quest, `adminAnalyticsEngine`, and 20-scenario Auth System suites).
+- **Database Verification (`npm run verify:db`):** **PASS** (`7` forward migrations `0001`–`0007`, `70` tables, `100%` parity with `schema.sql`, `0` FK violations, idempotent seed, non-destructive upgrade & rollbacks `0007`–`0002`).
+- **Dual Production Builds (`npm run build:all`):** **PASS** (Learner `dist/` in `1.26s` + Separate Admin `dist-admin/` in `1.10s`), `npm run verify:smoke` (**6 / 6 PASS**), `bun audit` (`0` vulnerabilities / `219` packages), bundle secret scan (`CLEAN_ZERO_SECRETS`).
+- **Playwright Visual & Performance Verification (`1440×900` & `390×844`):** **PASS** — Verified LingQ-style `/app/reader` (click word `"morning"` → Bangla meaning + save to real Vocabulary Bank + mark known), Zero-to-Fluency `/app/beginner` (Visual-First TPR match + Sentence Frames slot builder + mobile Bangla Support wrap fix verified `0px` overflow), `/app/games` (`Streak Freeze Bank` + Daily/Weekly Quests), `/app/community` (`Peer Fix` correction composer), and Separate Admin `/admin.html` 18-section Neural Command Center (`0` app console errors).
+- **Critical User Journeys A–I:** All 9 journeys locally verified via automated domain/security/Worker parity suites, local smoke checks, and Playwright browser sessions (external inbox/AI/payment delivery gated strictly on owner secrets).
+- **Live Remote Cloudflare Probe (Prior v6.1 Deploy, pre-Migration `0007`):** Worker `/api/health` `HTTP 200` (`265 ms`, `aiConfigured: false`, `emailConfigured: false`), Learner Pages `HTTP 200` (`147 ms`), Admin Pages `HTTP 200` (`266 ms` / `57 ms`). Remote v9.0 GitHub push & Cloudflare deployment remain `BLOCKED` on owner credentials (`hasGit: false`, `GITHUB_TOKEN: false`, `CLOUDFLARE_API_TOKEN: false`, `RESEND_API_KEY: false`, `GEMINI_API_KEY: false`, `TURNSTILE_SECRET_KEY: false`, `ADMIN_BOOTSTRAP_SECRET: false`).
 
 ---
 
-## 1. Automated Unit, Storage, SQLite D1 Migration & Worker Parity Tests (`LOCALLY VERIFIED`)
+## 1. Historical Baseline — Automated Unit, Storage, SQLite D1 Migration & Worker Parity Tests (`LOCALLY VERIFIED`)
 
-- **Command:** `npm test` (`npx --yes tsx --test src/domain/*.test.ts src/services/storage/localRepository.test.ts worker/workerParity.test.ts worker/workerSecurity.test.ts`)
-- **Result:** **191 / 191 PASS** (`0` failed, `0` cancelled, `0` skipped across `13` suites / `36` test files, including merged `resolveClientIp` + `shouldExposeDevPreviewOtp` tests, Worker R2 CMS Media + Cron maintenance Test #154, and Fresh Empty-D1 CMS Hydration regression Test #155).
+- **Baseline Command:** `npm test` (`npx --yes tsx --test src/domain/*.test.ts src/services/storage/localRepository.test.ts worker/workerParity.test.ts worker/workerSecurity.test.ts`)
+- **Historical Baseline (2026-11-27):** **191 / 191 PASS** (upgraded sequentially to `206` → `214` → `224` → `242` → **`248 / 248 PASS`** on 2026-11-28).
 - **Verified Suites Include:**
   - `src/domain/pwaCompliance.test.ts` — 3/3 tests verifying `public/manifest.webmanifest` contract, PNG magic bytes & exact pixel dimensions for all 4 PNG icons + `icon.svg`, HTML separation between `index.html` and `admin.html`, and `public/sw.js` cache-isolation security guards (`/api/*`, `/admin*`, `Authorization`, `Set-Cookie`, `no-store`, `private`, `CLEAR_USER_CACHES`).
   - `src/domain/adminBootstrapEngine.test.ts` — 5/5 tests covering one-time initial Super Admin provisioning validation, production fail-closed secret policy (`503`), permanent bootstrap lock (`409`), and admin role gating.
@@ -297,6 +305,47 @@ Executed via `playwright-cli` against live `http://localhost:3000`:
   - Simulated `{"config":null}` CMS: `mounted: true`, `textLen: 5509` — **PASS**
   - Production Admin Portal (`#admin-root`): `mounted: true`, `adminRootChildren: 1`, `textLen: 716`, displays fail-closed `ADMIN_BOOTSTRAP_SECRET` notice cleanly — **PASS**
   - Uncaught `pageErrors`: `[]`, `hasReactDevWarning: false` — **PASS**
+
+---
+
+## 9. Critical Authentication & Registration System Repair Verification (2026-11-28)
+
+### Read-Only Remote D1 Forensic Evidence
+- **Production D1 (`linguaverse-db`, `820f66eb-f97d-4b9a-a516-467d01578c4c`)**: `SELECT COUNT(*) AS user_count FROM users` -> `0` rows; schema verified (`email TEXT NOT NULL UNIQUE`, `idx_users_email` present).
+- **Staging D1 (`linguaverse-db-staging`, `19181902-a6d5-4d95-9d5f-a7e71016ecc9`)**: `SELECT COUNT(*) AS user_count FROM users` -> `3` rows; schema verified (`email TEXT NOT NULL UNIQUE`, `idx_users_email` present).
+
+### 20-Scenario Automated Auth Suite (`worker/authSystem.test.ts` via `npm test`)
+- **Result:** **214 / 214 PASS** (`0` failed, `0` cancelled, `0` skipped across `13` suites).
+- **All 20 Mandatory Auth Scenarios Verified:**
+  1. New Gmail registration (`fresh.learner.2026@gmail.com`) -> `201`, session cookie + JWT issued.
+  2. Second valid email (`second.learner@outlook.com`) -> `201`, coexists independently.
+  3. Uppercase email (`UpperCase.User@GMAIL.COM`) -> stored normalized lowercase.
+  4. Whitespace-padded email (`   spaced.gmail@gmail.com   `) -> trimmed & lowercase.
+  5. Existing email (exact, uppercase, whitespace variants) -> `409 EMAIL_EXISTS`, zero duplicate rows.
+  6. Invalid emails (`not-an-email`, `missing@tld`, `bad space@gmail.com`, `@gmail.com`) -> `400 INVALID_EMAIL`.
+  7. Weak/common passwords (`short1`, `12345678`, `password`, `onlyletters`, `qwerty123`) -> `400 WEAK_PASSWORD`.
+  8. Mismatched password confirmation (`validateRegistrationFields`) -> field error returned.
+  9. Valid login (mixed-case/whitespace email + `rememberMe: false` `Max-Age=86400`) -> `200`.
+  10. Incorrect password -> `401 INVALID_CREDENTIALS` (generic anti-enumeration message).
+  11. Password reset (`forgot-password` -> `reset-password/validate` -> weak password `400` -> valid `reset-password` `200`, all prior sessions revoked, old password `401`, new password `200`).
+  12. Email OTP verification (bad OTP `400`, valid 6-digit OTP `200`, consumed OTP `400`, production never echoes `devPreviewOtp`).
+  13. Session persistence (`GET /api/v1/auth/me` via both `Cookie: lv_session=...` and `Authorization: Bearer ...` -> `200`).
+  14. Logout (`POST /api/v1/auth/logout` -> `204`, `Max-Age=0`, session `revoked_at` set, subsequent `/me` -> `401`).
+  15. Concurrent duplicate registration (`Promise.all` bypassing pre-check -> atomic SQLite `UNIQUE` catch returns `[201, 409 EMAIL_EXISTS]`, zero `500`s, `1` row in `users`).
+  16. Persistence across server/store restart (isolated disk store via `LINGUAVERSE_AUTH_STORE_PATH` -> session, login, duplicate `409`, and logout verified across fresh disk reads).
+  17. Root-cause regression (`cloudflare-d1` mode via `orchestrateRegister`/`orchestrateLogin`/`orchestrateLogout` + real `CloudflareD1Repository`): verified `POST /api/v1/auth/register`, `/login`, and `/logout` are each called **EXACTLY ONCE** (`syncServer*` calls = `0`).
+  18. Protected user routes (`/api/v1/auth/me`, `/api/v1/learners/:id/profile`): `401` unauth, `403` unverified, `403` cross-user, `200` own verified profile.
+  19. Protected admin routes (`/api/v1/admin/overview`, `/api/v1/admin/users`): `401` unauth, `403` learner role.
+  20. Auth rate limiting & brute-force lockout (`429 RATE_LIMITED` + `Retry-After: 60` on registration flood; `429 ACCOUNT_LOCKED` + `Retry-After` after 5 wrong login attempts).
+
+### Build, Smoke, Wrangler & Live Browser Verification
+- `npm run verify:db`: **PASS** (`6` migrations, `63` tables, `100%` parity, `0` FK violations).
+- `npm run build:all`: **PASS** (`dist/` + `dist-admin/`); bundle secret scan: **CLEAN**.
+- `npx wrangler deploy --env staging --dry-run` & `--env production --dry-run`: **PASS** (`0` warnings).
+- `node scripts/smoke-test-deployment.mjs`: **6 / 6 PASS**.
+- Headless Chromium live E2E (`http://localhost:3000`, `1440×900` & `390×844`): `registerStatuses: [201, 409]`, `duplicateErrorShown: true`, `recoveryLinkCount: 2` (`Sign in instead` & `Reset password`), `prefilledEmailMatches: true`, `mobileOverflowPx: 0`, screenshot `.playwright-cli/auth-duplicate-recovery-mobile.png` verified.
+- **Pending Live Cloud Redeploy:** GitHub push and Cloudflare Staging/Production Worker & Pages redeploy require refreshed `GITHUB_TOKEN` and `CLOUDFLARE_API_TOKEN` credentials.
+
 
 
 

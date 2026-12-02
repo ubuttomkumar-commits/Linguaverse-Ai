@@ -16,6 +16,7 @@ import {
 import { LearnerShell } from '../../components/layout/LearnerShell';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
+import { playTapPop } from '../../utils/soundFx';
 import {
   addCommunityCommentApi,
   blockCommunityUserApi,
@@ -61,9 +62,15 @@ export function CommunityPage() {
   const [postTags, setPostTags] = useState('');
   const [submittingPost, setSubmittingPost] = useState(false);
 
-  // Inline comment drafts
+  // Inline comment drafts & structured peer correction mode
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [commentBusyId, setCommentBusyId] = useState<string | null>(null);
+  const [correctionOpenPostId, setCorrectionOpenPostId] = useState<string | null>(null);
+  const [correctionDraft, setCorrectionDraft] = useState<{
+    original: string;
+    suggested: string;
+    reason: string;
+  }>({ original: '', suggested: '', reason: '' });
 
   // Report modal
   const [reportTarget, setReportTarget] = useState<{
@@ -634,8 +641,11 @@ export function CommunityPage() {
                   <div className="flex items-center gap-4 border-t border-slate-800/80 pt-3 text-xs">
                     <button
                       type="button"
-                      onClick={() => void handleToggleHelpful(post.id)}
-                      className={`inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer ${
+                      onClick={() => {
+                        playTapPop();
+                        void handleToggleHelpful(post.id);
+                      }}
+                      className={`lv-tactile-btn inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer ${
                         hasReacted ? 'text-[#00D9FF]' : 'text-slate-400 hover:text-white'
                       }`}
                     >
@@ -655,57 +665,185 @@ export function CommunityPage() {
                             : 'comments'}
                       </span>
                     </span>
+                    <span className="ml-auto font-mono text-[11px] text-slate-500">
+                      BN → EN · Safe Room
+                    </span>
                   </div>
 
-                  {/* Comments Thread */}
+                  {/* Comments Thread with HelloTalk-Grade Peer-Fix Diff Cards */}
                   {post.comments.length > 0 && (
                     <div className="space-y-2 border-t border-slate-800/60 pt-3">
-                      {post.comments.map((cmt) => (
-                        <div
-                          key={cmt.id}
-                          className="rounded-xl border border-slate-800/80 bg-[#060C22] px-3.5 py-2.5 text-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                            <span className="font-semibold text-slate-200">{cmt.authorName}</span>
-                            <span>{new Date(cmt.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                      {post.comments.map((cmt) => {
+                        const peerFixMatch = cmt.body.match(
+                          /Peer Fix\s*—\s*Original:\s*"([^"]+)"\s*→\s*Natural:\s*"([^"]+)"(?:\s*\(([^)]+)\))?/i
+                        );
+                        return (
+                          <div
+                            key={cmt.id}
+                            className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                              peerFixMatch
+                                ? 'border-emerald-500/35 bg-[#071525]'
+                                : 'border-slate-800/80 bg-[#060C22]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                              <span className="font-semibold text-slate-200">
+                                {cmt.authorName}
+                                {peerFixMatch && (
+                                  <span className="ml-2 font-mono text-[10px] text-emerald-300">
+                                    Peer Fix · BN → EN
+                                  </span>
+                                )}
+                              </span>
+                              <span>
+                                {new Date(cmt.createdAt).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                            </div>
+                            {peerFixMatch ? (
+                              <div className="mt-2 space-y-1.5">
+                                <div className="rounded-lg bg-rose-950/35 px-2.5 py-1.5 text-rose-200 line-through decoration-rose-400">
+                                  {peerFixMatch[1]}
+                                </div>
+                                <div className="rounded-lg bg-emerald-950/45 px-2.5 py-1.5 font-semibold text-emerald-200">
+                                  {peerFixMatch[2]}
+                                </div>
+                                {peerFixMatch[3] && (
+                                  <p className="text-[11px] text-slate-300">{peerFixMatch[3]}</p>
+                                )}
+                              </div>
+                            ) : (
+                              <p className="mt-1 text-slate-300">{cmt.body}</p>
+                            )}
                           </div>
-                          <p className="mt-1 text-slate-300">{cmt.body}</p>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 
-                  {/* Inline Comment Form */}
+                  {/* Inline Comment & Safe Peer Correction Form */}
                   {!isRestricted && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <input
-                        type="text"
-                        aria-label={`Reply to ${post.title}`}
-                        value={commentDrafts[post.id] ?? ''}
-                        onChange={(e) =>
-                          setCommentDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            void handleAddComment(post.id);
+                    <div className="space-y-2 pt-1">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          aria-label={`Reply to ${post.title}`}
+                          value={commentDrafts[post.id] ?? ''}
+                          onChange={(e) =>
+                            setCommentDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))
                           }
-                        }}
-                        placeholder={
-                          lang === 'bn' ? 'সহায়ক উত্তর বা মতামত লিখুন...' : 'Write a helpful reply...'
-                        }
-                        className="lv-auth-input flex-1 rounded-xl px-3 py-2 text-xs text-white"
-                      />
-                      <button
-                        type="button"
-                        disabled={commentBusyId === post.id}
-                        onClick={() => void handleAddComment(post.id)}
-                        aria-label={`Send reply to ${post.title}`}
-                        className="inline-flex h-9 items-center gap-1 rounded-xl border border-cyan-400/35 bg-[#0E1A42] px-3 text-xs font-semibold text-cyan-200 hover:bg-[#142459] disabled:opacity-50 cursor-pointer"
-                      >
-                        <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{lang === 'bn' ? 'পাঠান' : 'Reply'}</span>
-                      </button>
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleAddComment(post.id);
+                            }
+                          }}
+                          placeholder={
+                            lang === 'bn' ? 'সহায়ক উত্তর বা মতামত লিখুন...' : 'Write a helpful reply...'
+                          }
+                          className="lv-auth-input flex-1 rounded-xl px-3 py-2 text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCorrectionOpenPostId((prev) => (prev === post.id ? null : post.id))
+                          }
+                          className="inline-flex h-9 items-center rounded-xl border border-slate-700 bg-[#0A1330] px-2.5 text-xs font-medium text-slate-200 hover:border-emerald-400/50 hover:text-emerald-200 whitespace-nowrap cursor-pointer"
+                        >
+                          {lang === 'bn' ? 'সংশোধন প্রস্তাব' : 'Peer Fix'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={commentBusyId === post.id}
+                          onClick={() => void handleAddComment(post.id)}
+                          aria-label={`Send reply to ${post.title}`}
+                          className="inline-flex h-9 items-center gap-1 rounded-xl border border-cyan-400/35 bg-[#0E1A42] px-3 text-xs font-semibold text-cyan-200 hover:bg-[#142459] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{lang === 'bn' ? 'পাঠান' : 'Reply'}</span>
+                        </button>
+                      </div>
+
+                      {correctionOpenPostId === post.id && (
+                        <div className="rounded-xl border border-emerald-500/30 bg-[#071428] p-3 space-y-2">
+                          <p className="text-xs font-semibold text-emerald-200">
+                            {lang === 'bn'
+                              ? 'বিনয়ী ভাষা সংশোধন (Peer Correction)'
+                              : 'Suggest a Gentle Language Correction'}
+                          </p>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <input
+                              type="text"
+                              aria-label="Original phrase"
+                              value={correctionDraft.original}
+                              onChange={(e) =>
+                                setCorrectionDraft((prev) => ({ ...prev, original: e.target.value }))
+                              }
+                              placeholder={
+                                lang === 'bn' ? 'মূল বাক্যাংশ (যেমন: I go yesterday)' : 'Original phrase (e.g., I go yesterday)'
+                              }
+                              className="lv-auth-input rounded-lg px-2.5 py-1.5 text-xs text-white"
+                            />
+                            <input
+                              type="text"
+                              aria-label="Suggested natural phrasing"
+                              value={correctionDraft.suggested}
+                              onChange={(e) =>
+                                setCorrectionDraft((prev) => ({ ...prev, suggested: e.target.value }))
+                              }
+                              placeholder={
+                                lang === 'bn' ? 'স্বাভাবিক ইংরেজি (যেমন: I went yesterday)' : 'Natural phrasing (e.g., I went yesterday)'
+                              }
+                              className="lv-auth-input rounded-lg px-2.5 py-1.5 text-xs text-white"
+                            />
+                          </div>
+                          <input
+                            type="text"
+                            aria-label="Brief explanation"
+                            value={correctionDraft.reason}
+                            onChange={(e) =>
+                              setCorrectionDraft((prev) => ({ ...prev, reason: e.target.value }))
+                            }
+                            placeholder={
+                              lang === 'bn'
+                                ? 'কেন এটি সঠিক? (ঐচ্ছিক বাংলা/ইংরেজি ব্যাখ্যা)'
+                                : 'Why it works (optional bilingual tip)'
+                            }
+                            className="lv-auth-input w-full rounded-lg px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setCorrectionOpenPostId(null)}
+                              className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-300 cursor-pointer"
+                            >
+                              {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!correctionDraft.original.trim() || !correctionDraft.suggested.trim()}
+                              onClick={() => {
+                                const formatted = [
+                                  `[Peer Correction] "${correctionDraft.original.trim()}" → "${correctionDraft.suggested.trim()}"`,
+                                  correctionDraft.reason.trim()
+                                    ? `Tip: ${correctionDraft.reason.trim()}`
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' — ');
+                                setCommentDrafts((prev) => ({ ...prev, [post.id]: formatted }));
+                                setCorrectionDraft({ original: '', suggested: '', reason: '' });
+                                setCorrectionOpenPostId(null);
+                              }}
+                              className="rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
+                            >
+                              {lang === 'bn' ? 'উত্তরে যোগ করুন' : 'Insert into Reply'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </article>

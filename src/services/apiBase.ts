@@ -7,6 +7,9 @@ import { getInMemorySessionToken } from './sessionTokenMemory';
  *   clients to the Cloudflare Worker origin with `credentials: 'include'` and ephemeral
  *   in-memory Bearer token fallback (S9 compliant — never reads localStorage).
  */
+const DEFAULT_CLOUDFLARE_PROD_API_ORIGIN =
+  'https://linguaverse-ai-api-prod.uttombarmon45.workers.dev';
+
 export function getConfiguredApiBase(): string {
   const raw =
     typeof import.meta !== 'undefined' &&
@@ -14,7 +17,22 @@ export function getConfiguredApiBase(): string {
     typeof import.meta.env.VITE_API_BASE_URL === 'string'
       ? import.meta.env.VITE_API_BASE_URL.trim()
       : '';
-  return raw.replace(/\/+$/, '');
+  const cleaned = raw.replace(/\/+$/, '');
+  if (cleaned) {
+    return cleaned;
+  }
+  if (typeof window !== 'undefined' && window.location?.hostname) {
+    const host = window.location.hostname.toLowerCase();
+    if (
+      host === 'linguaverse-web-1s7.pages.dev' ||
+      host === 'linguaverse-admin.pages.dev' ||
+      host.endsWith('.linguaverse-web-1s7.pages.dev') ||
+      host.endsWith('.linguaverse-admin.pages.dev')
+    ) {
+      return DEFAULT_CLOUDFLARE_PROD_API_ORIGIN;
+    }
+  }
+  return '';
 }
 
 export function resolveApiUrl(path: string): string {

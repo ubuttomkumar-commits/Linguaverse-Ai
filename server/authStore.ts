@@ -19,16 +19,20 @@ import {
   generateSecureHexToken,
   hashSecretToken,
   isValidEmailAddress,
+  maskEmailAddress,
   RESET_RESEND_COOLDOWN_MS,
   RESET_TOKEN_EXPIRY_MS,
   SlidingWindowRateLimiter,
   type StoredPasswordResetToken,
 } from '../src/domain/authSecurityEngine.ts';
 import {
+  checkHourlyOtpQuota,
   generateSixDigitOtp,
   hashOtpCode,
   OTP_EXPIRY_MS,
+  OTP_HOURLY_WINDOW_MS,
   OTP_MAX_ATTEMPTS,
+  OTP_MAX_SENDS_PER_HOUR,
   OTP_RESEND_COOLDOWN_MS,
   verifyOtpSubmission,
   type StoredOtpTokenRecord,
@@ -39,7 +43,17 @@ export interface ServerAuthUser {
   name: string;
   email: string;
   plan: 'free' | 'pro' | 'institution';
-  role: 'super_admin' | 'admin' | 'content_manager' | 'ai_ops' | 'moderator' | 'learner';
+  role:
+    | 'super_admin'
+    | 'admin'
+    | 'content_manager'
+    | 'learning_manager'
+    | 'support_agent'
+    | 'finance_manager'
+    | 'compliance_auditor'
+    | 'ai_ops'
+    | 'moderator'
+    | 'learner';
   emailVerified: boolean;
   accountStatus: 'active' | 'suspended';
   passwordSalt: string;
@@ -69,12 +83,20 @@ interface AuthStoreFile {
   sessions: Record<string, ServerAuthSession>;
   resetTokens: StoredPasswordResetToken[];
   otpTokens: Record<string, StoredOtpTokenRecord[]>;
+  passwordResetOtps: Record<string, StoredOtpTokenRecord[]>;
+  otpSendHistoryByEmail: Record<string, number[]>;
+  resetOtpCooldownByEmail: Record<string, string>;
   resetCooldownByEmail: Record<string, string>;
   failedLogins: Record<string, FailedLoginBucket>;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const AUTH_STORE_FILE = path.join(DATA_DIR, 'auth-store.json');
+const DEFAULT_DATA_DIR = path.resolve(process.cwd(), '.data');
+const DEFAULT_AUTH_STORE_FILE = path.join(DEFAULT_DATA_DIR, 'auth-store.json');
+
+function resolveAuthStoreFile(): string {
+  const override = process.env.LINGUAVERSE_AUTH_STORE_PATH?.trim();
+  return override ? path.resolve(override) : DEFAULT_AUTH_STORE_FILE;
+}
 
 const SESSION_SHORT_MS = 24 * 60 * 60 * 1000; // 24 hours
 const SESSION_REMEMBER_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -87,9 +109,10 @@ export const authRegisterLimiter = new SlidingWindowRateLimiter(8, 15 * 60 * 100
 export const authRecoveryLimiter = new SlidingWindowRateLimiter(6, 15 * 60 * 1000);
 export const authOtpLimiter = new SlidingWindowRateLimiter(10, 15 * 60 * 1000);
 
-function ensureDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function ensureDir(filePath: string): void {
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
   }
 }
 
@@ -100,18 +123,22 @@ function emptyStore(): AuthStoreFile {
     sessions: {},
     resetTokens: [],
     otpTokens: {},
+    passwordResetOtps: {},
+    otpSendHistoryByEmail: {},
+    resetOtpCooldownByEmail: {},
     resetCooldownByEmail: {},
     failedLogins: {},
   };
 }
 
 function readStore(): AuthStoreFile {
-  ensureDir();
-  if (!fs.existsSync(AUTH_STORE_FILE)) {
+  const storeFile = resolveAuthStoreFile();
+  ensureDir(storeFile);
+  if (!fs.existsSync(storeFile)) {
     return emptyStore();
   }
   try {
-    const raw = fs.readFileSync(AUTH_STORE_FILE, 'utf8');
+    const raw = fs.readFileSync(storeFile, 'utf8');
     const parsed = JSON.parse(raw) as Partial<AuthStoreFile>;
     return {
       version: 1,
@@ -119,6 +146,9 @@ function readStore(): AuthStoreFile {
       sessions: parsed.sessions ?? {},
       resetTokens: Array.isArray(parsed.resetTokens) ? parsed.resetTokens : [],
       otpTokens: parsed.otpTokens ?? {},
+      passwordResetOtps: parsed.passwordResetOtps ?? {},
+      otpSendHistoryByEmail: parsed.otpSendHistoryByEmail ?? {},
+      resetOtpCooldownByEmail: parsed.resetOtpCooldownByEmail ?? {},
       resetCooldownByEmail: parsed.resetCooldownByEmail ?? {},
       failedLogins: parsed.failedLogins ?? {},
     };
@@ -127,9 +157,20 @@ function readStore(): AuthStoreFile {
   }
 }
 
+function recordOtpSendTimestamp(store: AuthStoreFile, bucketKey: string, nowMs: number): number {
+  const cutoff = nowMs - OTP_HOURLY_WINDOW_MS;
+  const prev = (store.otpSendHistoryByEmail[bucketKey] ?? []).filter((ts) => ts > cutoff);
+  const next = [...prev, nowMs];
+  store.otpSendHistoryByEmail[bucketKey] = next;
+  return Math.max(0, OTP_MAX_SENDS_PER_HOUR - next.length);
+}
+
 function writeStore(store: AuthStoreFile): void {
-  ensureDir();
-  fs.writeFileSync(AUTH_STORE_FILE, JSON.stringify(store, null, 2), 'utf8');
+  const storeFile = resolveAuthStoreFile();
+  ensureDir(storeFile);
+  const tmpFile = `${storeFile}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf8');
+  fs.renameSync(tmpFile, storeFile);
 }
 
 export function hashPasswordScrypt(password: string, salt?: string): {
@@ -284,34 +325,47 @@ export async function registerServerUser(payload: {
       otpCode: string;
       otpExpiresAt: string;
       otpResendAvailableAt: string;
+      hourlyRemaining: number;
     }
-  | { ok: false; status: number; error: string }
+  | { ok: false; status: number; code?: string; error: string }
 > {
   const name = payload.name.trim();
   const email = payload.email.trim().toLowerCase();
   const password = payload.password;
 
   if (name.length < 2) {
-    return { ok: false, status: 400, error: 'Please enter your full name (at least 2 characters).' };
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_NAME',
+      error: 'Please enter your full name (at least 2 characters).',
+    };
   }
   if (!isValidEmailAddress(email)) {
-    return { ok: false, status: 400, error: 'Please enter a valid email address.' };
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_EMAIL',
+      error: 'Please enter a valid email address.',
+    };
   }
   const strength = evaluatePasswordStrength(password);
   if (password.length < 8 || !strength.meetsMinimum) {
     return {
       ok: false,
       status: 400,
+      code: 'WEAK_PASSWORD',
       error: 'Password must be at least 8 characters and combine letters and numbers.',
     };
   }
 
   const store = readStore();
-  const duplicate = Object.values(store.users).find((u) => u.email === email);
+  const duplicate = Object.values(store.users).find((u) => u.email.trim().toLowerCase() === email);
   if (duplicate) {
     return {
       ok: false,
       status: 409,
+      code: 'EMAIL_EXISTS',
       error: 'An account with this email already exists. Please sign in instead.',
     };
   }
@@ -334,10 +388,10 @@ export async function registerServerUser(payload: {
     updatedAt: nowIso,
   };
 
-  // Issue initial 6-digit SHA-256 OTP
+  // Issue initial 6-digit SHA-256 OTP (5-minute expiry)
   const nowMs = Date.now();
   const otpCode = generateSixDigitOtp();
-  const otpHash = await hashOtpCode(email, otpCode);
+  const otpHash = await hashOtpCode(email, otpCode, 'email_verification');
   const otpExpiresAt = new Date(nowMs + OTP_EXPIRY_MS).toISOString();
   const otpResendAvailableAt = new Date(nowMs + OTP_RESEND_COOLDOWN_MS).toISOString();
   const otpRecord: StoredOtpTokenRecord = {
@@ -349,10 +403,12 @@ export async function registerServerUser(payload: {
     resendAvailableAt: otpResendAvailableAt,
     attempts: 0,
     createdAt: nowIso,
+    purpose: 'email_verification',
   };
 
   store.users[userId] = user;
   store.otpTokens[userId] = [otpRecord];
+  const hourlyRemaining = recordOtpSendTimestamp(store, `verify:${email}`, nowMs);
   writeStore(store);
 
   const { rawToken, session } = createServerSession(userId, true);
@@ -364,6 +420,7 @@ export async function registerServerUser(payload: {
     otpCode,
     otpExpiresAt,
     otpResendAvailableAt,
+    hourlyRemaining,
   };
 }
 
@@ -477,27 +534,47 @@ export async function verifyServerEmailOtp(
   code: string
 ): Promise<
   | { ok: true; user: ReturnType<typeof sanitizeUser> }
-  | { ok: false; status: number; error: string }
+  | { ok: false; status: number; code?: string; remainingAttempts?: number; error: string }
 > {
   const store = readStore();
   const user = store.users[userId];
   if (!user) {
-    return { ok: false, status: 404, error: 'Account not found.' };
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Account not found.' };
   }
   const tokens = store.otpTokens[userId] ?? [];
   const latest = tokens[0];
-  const outcome = await verifyOtpSubmission({ token: latest, submittedCode: code });
+  const outcome = await verifyOtpSubmission({
+    token: latest,
+    submittedCode: code,
+    purpose: 'email_verification',
+  });
   if (!outcome.ok) {
     if (latest && outcome.code === 'MISMATCH') {
       latest.attempts = Math.min(OTP_MAX_ATTEMPTS, latest.attempts + 1);
       writeStore(store);
     }
-    return { ok: false, status: 400, error: outcome.messageEn };
+    return {
+      ok: false,
+      status: outcome.code === 'TOO_MANY_ATTEMPTS' ? 429 : 400,
+      code:
+        outcome.code === 'EXPIRED'
+          ? 'OTP_EXPIRED'
+          : outcome.code === 'TOO_MANY_ATTEMPTS'
+            ? 'OTP_MAX_ATTEMPTS'
+            : outcome.code === 'MISMATCH'
+              ? 'OTP_INVALID'
+              : outcome.code,
+      remainingAttempts: outcome.remainingAttempts,
+      error: outcome.messageEn,
+    };
   }
 
-  latest.consumedAt = new Date().toISOString();
+  const nowIso = new Date().toISOString();
+  for (const t of tokens) {
+    if (!t.consumedAt) t.consumedAt = nowIso;
+  }
   user.emailVerified = true;
-  user.updatedAt = new Date().toISOString();
+  user.updatedAt = nowIso;
   writeStore(store);
   return { ok: true, user: sanitizeUser(user) };
 }
@@ -510,16 +587,22 @@ export async function resendServerEmailOtp(userId: string): Promise<
       otpCode: string;
       otpExpiresAt: string;
       otpResendAvailableAt: string;
+      hourlyRemaining: number;
     }
-  | { ok: false; status: number; error: string; retryAfterSeconds?: number }
+  | { ok: false; status: number; code?: string; error: string; retryAfterSeconds?: number }
 > {
   const store = readStore();
   const user = store.users[userId];
   if (!user) {
-    return { ok: false, status: 404, error: 'Account not found.' };
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Account not found.' };
   }
   if (user.emailVerified) {
-    return { ok: false, status: 400, error: 'Email address is already verified.' };
+    return {
+      ok: false,
+      status: 400,
+      code: 'ALREADY_VERIFIED',
+      error: 'Email address is already verified.',
+    };
   }
 
   const nowMs = Date.now();
@@ -532,15 +615,38 @@ export async function resendServerEmailOtp(userId: string): Promise<
       return {
         ok: false,
         status: 429,
+        code: 'OTP_COOLDOWN',
         error: `Please wait ${retryAfterSeconds}s before requesting a new verification code.`,
         retryAfterSeconds,
       };
     }
   }
 
-  const otpCode = generateSixDigitOtp();
-  const otpHash = await hashOtpCode(user.email, otpCode);
+  const quota = checkHourlyOtpQuota(
+    store.otpSendHistoryByEmail[`verify:${user.email}`] ?? [],
+    nowMs,
+    OTP_MAX_SENDS_PER_HOUR
+  );
+  if (!quota.allowed) {
+    return {
+      ok: false,
+      status: 429,
+      code: 'OTP_HOURLY_LIMIT',
+      error: `Maximum 5 verification codes per hour reached for this email. Please try again in ${Math.ceil(quota.retryAfterSeconds / 60)} minute(s).`,
+      retryAfterSeconds: quota.retryAfterSeconds,
+    };
+  }
+
   const nowIso = new Date(nowMs).toISOString();
+  // Invalidate ALL prior unconsumed OTPs when a new OTP is issued
+  for (const prev of existing) {
+    if (!prev.consumedAt) {
+      prev.consumedAt = nowIso;
+    }
+  }
+
+  const otpCode = generateSixDigitOtp();
+  const otpHash = await hashOtpCode(user.email, otpCode, 'email_verification');
   const otpExpiresAt = new Date(nowMs + OTP_EXPIRY_MS).toISOString();
   const otpResendAvailableAt = new Date(nowMs + OTP_RESEND_COOLDOWN_MS).toISOString();
 
@@ -553,9 +659,11 @@ export async function resendServerEmailOtp(userId: string): Promise<
     resendAvailableAt: otpResendAvailableAt,
     attempts: 0,
     createdAt: nowIso,
+    purpose: 'email_verification',
   };
 
-  store.otpTokens[userId] = [record, ...existing].slice(0, 5);
+  store.otpTokens[userId] = [record, ...existing].slice(0, 10);
+  const hourlyRemaining = recordOtpSendTimestamp(store, `verify:${user.email}`, nowMs);
   writeStore(store);
 
   return {
@@ -565,6 +673,378 @@ export async function resendServerEmailOtp(userId: string): Promise<
     otpCode,
     otpExpiresAt,
     otpResendAvailableAt,
+    hourlyRemaining,
+  };
+}
+
+export async function changePendingServerUserEmail(
+  userId: string,
+  rawNewEmail: string
+): Promise<
+  | {
+      ok: true;
+      user: ReturnType<typeof sanitizeUser>;
+      otpCode: string;
+      otpExpiresAt: string;
+      otpResendAvailableAt: string;
+      hourlyRemaining: number;
+    }
+  | { ok: false; status: number; code: string; error: string; retryAfterSeconds?: number }
+> {
+  const store = readStore();
+  const user = store.users[userId];
+  if (!user) {
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Account not found.' };
+  }
+  if (user.emailVerified) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'ALREADY_VERIFIED',
+      error: 'Email address is already verified and cannot be changed from this screen.',
+    };
+  }
+
+  const nextEmail = rawNewEmail.trim().toLowerCase();
+  if (!isValidEmailAddress(nextEmail)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_EMAIL',
+      error: 'Please enter a valid email address.',
+    };
+  }
+  if (nextEmail === user.email.toLowerCase()) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'SAME_EMAIL',
+      error: 'Please enter a different email address than your current one.',
+    };
+  }
+
+  const duplicate = Object.values(store.users).find(
+    (u) => u.id !== userId && u.email.trim().toLowerCase() === nextEmail
+  );
+  if (duplicate) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'EMAIL_EXISTS',
+      error: 'An account with this email already exists.',
+    };
+  }
+
+  const nowMs = Date.now();
+  const quota = checkHourlyOtpQuota(
+    store.otpSendHistoryByEmail[`verify:${nextEmail}`] ?? [],
+    nowMs,
+    OTP_MAX_SENDS_PER_HOUR
+  );
+  if (!quota.allowed) {
+    return {
+      ok: false,
+      status: 429,
+      code: 'OTP_HOURLY_LIMIT',
+      error: 'Maximum 5 verification codes per hour reached for this email. Please wait before trying again.',
+      retryAfterSeconds: quota.retryAfterSeconds,
+    };
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  const existing = store.otpTokens[userId] ?? [];
+  for (const prev of existing) {
+    if (!prev.consumedAt) {
+      prev.consumedAt = nowIso;
+    }
+  }
+
+  user.email = nextEmail;
+  user.updatedAt = nowIso;
+
+  const otpCode = generateSixDigitOtp();
+  const otpHash = await hashOtpCode(nextEmail, otpCode, 'email_verification');
+  const otpExpiresAt = new Date(nowMs + OTP_EXPIRY_MS).toISOString();
+  const otpResendAvailableAt = new Date(nowMs + OTP_RESEND_COOLDOWN_MS).toISOString();
+
+  const record: StoredOtpTokenRecord = {
+    id: `otp_${crypto.randomBytes(6).toString('hex')}`,
+    userId: user.id,
+    email: nextEmail,
+    otpHash,
+    expiresAt: otpExpiresAt,
+    resendAvailableAt: otpResendAvailableAt,
+    attempts: 0,
+    createdAt: nowIso,
+    purpose: 'email_verification',
+  };
+
+  store.otpTokens[userId] = [record, ...existing].slice(0, 10);
+  const hourlyRemaining = recordOtpSendTimestamp(store, `verify:${nextEmail}`, nowMs);
+  writeStore(store);
+
+  return {
+    ok: true,
+    user: sanitizeUser(user),
+    otpCode,
+    otpExpiresAt,
+    otpResendAvailableAt,
+    hourlyRemaining,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Dedicated Forgot Password 6-Digit OTP Store Operations (Purpose-Scoped)
+// ---------------------------------------------------------------------------
+export async function createServerPasswordResetOtp(rawEmail: string): Promise<
+  | {
+      ok: true;
+      maskedEmail: string;
+      expiresAt: string;
+      resendAvailableAt: string;
+      cooldownSeconds: number;
+      otpEmailPayload?: {
+        email: string;
+        name: string;
+        otpCode: string;
+      };
+    }
+  | { ok: false; status: number; code: string; error: string; retryAfterSeconds?: number }
+> {
+  const email = rawEmail.trim().toLowerCase();
+  if (!isValidEmailAddress(email)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_EMAIL',
+      error: 'Please enter a valid email address.',
+    };
+  }
+
+  const store = readStore();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const cdIso = store.resetOtpCooldownByEmail[email];
+  if (cdIso && Date.parse(cdIso) > nowMs) {
+    const waitSec = Math.max(1, Math.ceil((Date.parse(cdIso) - nowMs) / 1000));
+    return {
+      ok: false,
+      status: 429,
+      code: 'OTP_COOLDOWN',
+      error: `Please wait ${waitSec} seconds before requesting another password recovery code.`,
+      retryAfterSeconds: waitSec,
+    };
+  }
+
+  const quota = checkHourlyOtpQuota(
+    store.otpSendHistoryByEmail[`pw_reset:${email}`] ?? [],
+    nowMs,
+    OTP_MAX_SENDS_PER_HOUR
+  );
+  if (!quota.allowed) {
+    return {
+      ok: false,
+      status: 429,
+      code: 'OTP_HOURLY_LIMIT',
+      error: 'Maximum 5 password recovery codes per hour reached for this email. Please try again later.',
+      retryAfterSeconds: quota.retryAfterSeconds,
+    };
+  }
+
+  const expiresAt = new Date(nowMs + OTP_EXPIRY_MS).toISOString();
+  const resendAvailableAt = new Date(nowMs + OTP_RESEND_COOLDOWN_MS).toISOString();
+  store.resetOtpCooldownByEmail[email] = resendAvailableAt;
+  recordOtpSendTimestamp(store, `pw_reset:${email}`, nowMs);
+
+  const user = Object.values(store.users).find((u) => u.email.toLowerCase() === email);
+  if (!user || user.accountStatus === 'suspended') {
+    writeStore(store);
+    return {
+      ok: true,
+      maskedEmail: maskEmailAddress(email),
+      expiresAt,
+      resendAvailableAt,
+      cooldownSeconds: 60,
+    };
+  }
+
+  const existing = store.passwordResetOtps[email] ?? [];
+  for (const prev of existing) {
+    if (!prev.consumedAt) {
+      prev.consumedAt = nowIso;
+    }
+  }
+
+  const otpCode = generateSixDigitOtp();
+  const otpHash = await hashOtpCode(user.email, otpCode, 'password_reset');
+  const record: StoredOtpTokenRecord = {
+    id: `protp_${crypto.randomBytes(6).toString('hex')}`,
+    userId: user.id,
+    email: user.email,
+    otpHash,
+    expiresAt,
+    resendAvailableAt,
+    attempts: 0,
+    createdAt: nowIso,
+    purpose: 'password_reset',
+  };
+
+  store.passwordResetOtps[email] = [record, ...existing].slice(0, 10);
+  writeStore(store);
+
+  return {
+    ok: true,
+    maskedEmail: maskEmailAddress(user.email),
+    expiresAt,
+    resendAvailableAt,
+    cooldownSeconds: 60,
+    otpEmailPayload: {
+      email: user.email,
+      name: user.name,
+      otpCode,
+    },
+  };
+}
+
+export async function verifyServerPasswordResetOtp(
+  rawEmail: string,
+  code: string
+): Promise<
+  | { ok: true; maskedEmail: string; expiresAt: string }
+  | { ok: false; status: number; code: string; remainingAttempts?: number; error: string }
+> {
+  const email = rawEmail.trim().toLowerCase();
+  if (!isValidEmailAddress(email)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_EMAIL',
+      error: 'Please enter a valid email address.',
+    };
+  }
+
+  const store = readStore();
+  const latest = (store.passwordResetOtps[email] ?? [])[0];
+  const outcome = await verifyOtpSubmission({
+    token: latest,
+    submittedCode: code,
+    purpose: 'password_reset',
+  });
+  if (!outcome.ok) {
+    if (latest && outcome.code === 'MISMATCH') {
+      latest.attempts = Math.min(OTP_MAX_ATTEMPTS, latest.attempts + 1);
+      writeStore(store);
+    }
+    return {
+      ok: false,
+      status: outcome.code === 'TOO_MANY_ATTEMPTS' ? 429 : 400,
+      code:
+        outcome.code === 'EXPIRED'
+          ? 'OTP_EXPIRED'
+          : outcome.code === 'TOO_MANY_ATTEMPTS'
+            ? 'OTP_MAX_ATTEMPTS'
+            : outcome.code === 'MISMATCH' || outcome.code === 'NO_ACTIVE_TOKEN'
+              ? 'OTP_INVALID'
+              : outcome.code,
+      remainingAttempts: outcome.remainingAttempts,
+      error: outcome.messageEn,
+    };
+  }
+
+  return {
+    ok: true,
+    maskedEmail: maskEmailAddress(email),
+    expiresAt: latest.expiresAt,
+  };
+}
+
+export async function completeServerPasswordResetWithOtp(payload: {
+  email: string;
+  code: string;
+  newPassword: string;
+}): Promise<
+  | { ok: true; email: string; revokedSessionsCount: number }
+  | { ok: false; status: number; code: string; remainingAttempts?: number; error: string }
+> {
+  const email = payload.email.trim().toLowerCase();
+  if (!isValidEmailAddress(email)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_EMAIL',
+      error: 'Please enter a valid email address.',
+    };
+  }
+
+  const strength = evaluatePasswordStrength(payload.newPassword);
+  if (!payload.newPassword || payload.newPassword.length < 8 || !strength.meetsMinimum) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'WEAK_PASSWORD',
+      error: 'New password must be at least 8 characters and combine letters and numbers.',
+    };
+  }
+
+  const store = readStore();
+  const list = store.passwordResetOtps[email] ?? [];
+  const latest = list[0];
+  const outcome = await verifyOtpSubmission({
+    token: latest,
+    submittedCode: payload.code,
+    purpose: 'password_reset',
+  });
+  if (!outcome.ok || !latest) {
+    if (latest && !outcome.ok && outcome.code === 'MISMATCH') {
+      latest.attempts = Math.min(OTP_MAX_ATTEMPTS, latest.attempts + 1);
+      writeStore(store);
+    }
+    return {
+      ok: false,
+      status: !outcome.ok && outcome.code === 'TOO_MANY_ATTEMPTS' ? 429 : 400,
+      code:
+        !outcome.ok && outcome.code === 'EXPIRED'
+          ? 'OTP_EXPIRED'
+          : !outcome.ok && outcome.code === 'TOO_MANY_ATTEMPTS'
+            ? 'OTP_MAX_ATTEMPTS'
+            : 'OTP_INVALID',
+      remainingAttempts: !outcome.ok ? outcome.remainingAttempts : 0,
+      error: !outcome.ok ? outcome.messageEn : 'Invalid or expired recovery code.',
+    };
+  }
+
+  const user = store.users[latest.userId];
+  if (!user) {
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Associated account was not found.' };
+  }
+
+  const { salt, hash } = hashPasswordScrypt(payload.newPassword);
+  const nowIso = new Date().toISOString();
+  user.passwordSalt = salt;
+  user.passwordHash = hash;
+  user.emailVerified = true;
+  user.updatedAt = nowIso;
+
+  for (const t of list) {
+    if (!t.consumedAt) t.consumedAt = nowIso;
+  }
+
+  let revokedSessionsCount = 0;
+  for (const sess of Object.values(store.sessions)) {
+    if (sess.userId === user.id && !sess.revokedAt) {
+      sess.revokedAt = nowIso;
+      revokedSessionsCount += 1;
+    }
+  }
+
+  delete store.failedLogins[`learner:${sha256Hex(user.email)}`];
+  writeStore(store);
+
+  return {
+    ok: true,
+    email: user.email,
+    revokedSessionsCount,
   };
 }
 
@@ -758,7 +1238,11 @@ export async function completeServerPasswordReset(payload: {
 const VALID_SERVER_ADMIN_ROLES = new Set([
   'learner',
   'moderator',
+  'support_agent',
+  'finance_manager',
+  'compliance_auditor',
   'content_manager',
+  'learning_manager',
   'ai_ops',
   'admin',
   'super_admin',

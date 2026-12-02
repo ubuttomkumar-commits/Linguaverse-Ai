@@ -193,6 +193,10 @@ export interface LinguaVerseRepository {
   restoreSession(): Promise<AuthResult | null>;
   verifyEmailOtp(userId: string, code: string): Promise<{ user: UserAccount }>;
   resendEmailOtp(userId: string): Promise<EmailOtpDeliveryInfo>;
+  changePendingEmail(
+    userId: string,
+    newEmail: string
+  ): Promise<{ user: UserAccount; otpDelivery: EmailOtpDeliveryInfo }>;
   syncPasswordAfterReset?(email: string, newPassword: string): Promise<void>;
   hydrateServerUser?(payload: {
     id: string;

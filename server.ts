@@ -66,14 +66,18 @@ import { getLessonById } from './src/domain/curriculumData.ts';
 import {
   sendOtpEmailFromServer,
   sendPasswordResetEmailFromServer,
+  sendPasswordResetOtpEmailFromServer,
 } from './server/emailService.ts';
 import {
   authLoginLimiter,
   authOtpLimiter,
   authRecoveryLimiter,
   authRegisterLimiter,
+  changePendingServerUserEmail,
   completeServerPasswordReset,
+  completeServerPasswordResetWithOtp,
   createPasswordResetRequest,
+  createServerPasswordResetOtp,
   ensureServerUserMirror,
   getAuthProviderStatus,
   issueCsrfToken,
@@ -85,6 +89,7 @@ import {
   revokeSessionByRawToken,
   validateServerResetToken,
   verifyServerEmailOtp,
+  verifyServerPasswordResetOtp,
 } from './server/authStore.ts';
 import { SlidingWindowRateLimiter } from './src/domain/authSecurityEngine.ts';
 import { isTrustedMutationOrigin, resolveClientIp, shouldExposeDevPreviewOtp } from './src/domain/securityPolicy.ts';
@@ -111,6 +116,8 @@ import type { SpeakingEvaluationRequest } from './src/domain/speakingEvaluation.
 import { isValidSpeakingModeId } from './src/domain/speakingScenarios.ts';
 import type { TransferEvaluationRequest } from './src/domain/transferLabEngine.ts';
 import { normalizePressureLevel } from './src/domain/pressureLadder.ts';
+import { registerExpressPrd90Routes } from './server/prd90Routes.ts';
+import { registerExpressAdminEnterpriseRoutes } from './server/adminEnterpriseRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -378,7 +385,10 @@ async function startServer() {
     });
 
     if (!result.ok) {
-      res.status(result.status).json({ error: result.error });
+      res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {}),
+      });
       return;
     }
 
@@ -387,6 +397,11 @@ async function startServer() {
       recipientName: result.user.name,
       otpCode: result.otpCode,
     });
+
+    const isProdOrStaging = IS_PROD || process.env.APP_ENV === 'staging';
+    const allowLocalPreview =
+      emailDispatch.status === 'provider_not_configured' &&
+      shouldExposeDevPreviewOtp({ delivered: emailDispatch.delivered, isProduction: isProdOrStaging });
 
     setSessionCookie(res, result.rawSessionToken, true);
     res.status(201).json({
@@ -400,9 +415,14 @@ async function startServer() {
         expiresAt: result.otpExpiresAt,
         resendAvailableAt: result.otpResendAvailableAt,
         deliveryMode: emailDispatch.delivered ? 'email_provider' : 'local_dev_preview',
-        devPreviewOtp: shouldExposeDevPreviewOtp({ delivered: emailDispatch.delivered, isProduction: IS_PROD })
-          ? result.otpCode
-          : undefined,
+        delivered: emailDispatch.delivered,
+        deliveryStatus: emailDispatch.status,
+        provider: emailDispatch.provider,
+        hourlyRemaining: result.hourlyRemaining,
+        ...(emailDispatch.status === 'delivery_failed'
+          ? { deliveryError: 'Unable to deliver verification email right now. Please try resending shortly.' }
+          : {}),
+        ...(allowLocalPreview ? { devPreviewOtp: result.otpCode } : {}),
       },
     });
   });
@@ -468,23 +488,40 @@ async function startServer() {
     const ip = getClientIp(req);
     const limit = authOtpLimiter.consume(`otp:${ip}`);
     if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds));
       res.status(429).json({
         error: `Too many verification attempts. Please wait ${limit.retryAfterSeconds}s.`,
         code: 'RATE_LIMITED',
+        retryAfterSeconds: limit.retryAfterSeconds,
       });
       return;
     }
 
-    const cookies = parseCookieHeader(req.headers.cookie);
-    const resolved = resolveSessionByRawToken(cookies[SESSION_COOKIE]);
+    const resolved = resolveRequestSession(req);
     if (!resolved) {
-      res.status(401).json({ error: 'Authentication required to verify email.' });
+      res.status(401).json({ error: 'Authentication required to verify email.', code: 'UNAUTHORIZED' });
       return;
     }
+
+    const emailLimit = authOtpLimiter.consume(`otp_email:${resolved.user.email}`);
+    if (!emailLimit.allowed) {
+      res.setHeader('Retry-After', String(emailLimit.retryAfterSeconds));
+      res.status(429).json({
+        error: `Too many verification attempts for this email. Please wait ${emailLimit.retryAfterSeconds}s.`,
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: emailLimit.retryAfterSeconds,
+      });
+      return;
+    }
+
     const code = String((req.body as { code?: string })?.code || '');
     const result = await verifyServerEmailOtp(resolved.user.id, code);
     if (!result.ok) {
-      res.status(result.status).json({ error: result.error });
+      res.status(result.status).json({
+        error: result.error,
+        ...(result.code ? { code: result.code } : {}),
+        ...(result.remainingAttempts !== undefined ? { remainingAttempts: result.remainingAttempts } : {}),
+      });
       return;
     }
     res.json({ user: result.user });
@@ -520,7 +557,8 @@ async function startServer() {
       }
       res.status(issued.status).json({
         error: issued.error,
-        retryAfterSeconds: issued.retryAfterSeconds,
+        ...(issued.code ? { code: issued.code } : {}),
+        ...(issued.retryAfterSeconds ? { retryAfterSeconds: issued.retryAfterSeconds } : {}),
       });
       return;
     }
@@ -531,14 +569,243 @@ async function startServer() {
       otpCode: issued.otpCode,
     });
 
+    const isProdOrStaging = IS_PROD || process.env.APP_ENV === 'staging';
+    const allowLocalPreview =
+      emailDispatch.status === 'provider_not_configured' &&
+      shouldExposeDevPreviewOtp({ delivered: emailDispatch.delivered, isProduction: isProdOrStaging });
+
     res.json({
       email: issued.email,
       expiresAt: issued.otpExpiresAt,
       resendAvailableAt: issued.otpResendAvailableAt,
       deliveryMode: emailDispatch.delivered ? 'email_provider' : 'local_dev_preview',
-      devPreviewOtp: shouldExposeDevPreviewOtp({ delivered: emailDispatch.delivered, isProduction: IS_PROD })
-        ? issued.otpCode
-        : undefined,
+      delivered: emailDispatch.delivered,
+      deliveryStatus: emailDispatch.status,
+      provider: emailDispatch.provider,
+      hourlyRemaining: issued.hourlyRemaining,
+      ...(emailDispatch.status === 'delivery_failed'
+        ? { deliveryError: 'Unable to deliver verification email right now. Please try resending shortly.' }
+        : {}),
+      ...(allowLocalPreview ? { devPreviewOtp: issued.otpCode } : {}),
+    });
+  });
+
+  app.post('/api/v1/auth/change-email', async (req, res) => {
+    if (!verifyCsrf(req, res)) return;
+    const ip = getClientIp(req);
+    const limit = authOtpLimiter.consume(`otp_change_email:${ip}`);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+      res.status(429).json({
+        error: `Too many email change requests. Please wait ${limit.retryAfterSeconds}s.`,
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: limit.retryAfterSeconds,
+      });
+      return;
+    }
+
+    const resolved = resolveRequestSession(req);
+    if (!resolved) {
+      res.status(401).json({
+        error: 'Authentication required to change your pending email address.',
+        code: 'UNAUTHORIZED',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as { newEmail?: string; email?: string };
+    const changed = await changePendingServerUserEmail(
+      resolved.user.id,
+      String(body.newEmail || body.email || '')
+    );
+    if (!changed.ok) {
+      if (changed.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(changed.retryAfterSeconds));
+      }
+      res.status(changed.status).json({
+        error: changed.error,
+        code: changed.code,
+        ...(changed.retryAfterSeconds ? { retryAfterSeconds: changed.retryAfterSeconds } : {}),
+      });
+      return;
+    }
+
+    const emailDispatch = await sendOtpEmailFromServer({
+      toEmail: changed.user.email,
+      recipientName: changed.user.name,
+      otpCode: changed.otpCode,
+    });
+
+    const isProdOrStaging = IS_PROD || process.env.APP_ENV === 'staging';
+    const allowLocalPreview =
+      emailDispatch.status === 'provider_not_configured' &&
+      shouldExposeDevPreviewOtp({ delivered: emailDispatch.delivered, isProduction: isProdOrStaging });
+
+    res.json({
+      user: changed.user,
+      otpDelivery: {
+        email: changed.user.email,
+        expiresAt: changed.otpExpiresAt,
+        resendAvailableAt: changed.otpResendAvailableAt,
+        deliveryMode: emailDispatch.delivered ? 'email_provider' : 'local_dev_preview',
+        delivered: emailDispatch.delivered,
+        deliveryStatus: emailDispatch.status,
+        provider: emailDispatch.provider,
+        hourlyRemaining: changed.hourlyRemaining,
+        ...(emailDispatch.status === 'delivery_failed'
+          ? { deliveryError: 'Unable to deliver verification email right now. Please try resending shortly.' }
+          : {}),
+        ...(allowLocalPreview ? { devPreviewOtp: changed.otpCode } : {}),
+      },
+    });
+  });
+
+  app.post('/api/v1/auth/forgot-password/otp', async (req, res) => {
+    if (!verifyCsrf(req, res)) return;
+    const ip = getClientIp(req);
+    const limit = authRecoveryLimiter.consume(`forgot_otp:${ip}`);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+      res.status(429).json({
+        error: `Too many password recovery requests. Please wait ${limit.retryAfterSeconds}s.`,
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: limit.retryAfterSeconds,
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as { email?: string };
+    const created = await createServerPasswordResetOtp(String(body.email || ''));
+    if (!created.ok) {
+      if (created.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(created.retryAfterSeconds));
+      }
+      res.status(created.status).json({
+        error: created.error,
+        code: created.code,
+        ...(created.retryAfterSeconds ? { retryAfterSeconds: created.retryAfterSeconds } : {}),
+      });
+      return;
+    }
+
+    const isProdOrStaging = IS_PROD || process.env.APP_ENV === 'staging';
+    const emailConfigured = Boolean(
+      process.env.RESEND_API_KEY?.trim() || process.env.EMAIL_PROVIDER_API_KEY?.trim()
+    );
+    let delivered = emailConfigured;
+    let deliveryStatus: 'sent' | 'provider_not_configured' | 'delivery_failed' = emailConfigured
+      ? 'sent'
+      : 'provider_not_configured';
+    let provider: 'resend' | 'brevo' | 'none' = process.env.RESEND_API_KEY?.trim()
+      ? 'resend'
+      : process.env.EMAIL_PROVIDER_API_KEY?.trim()
+        ? 'brevo'
+        : 'none';
+    let devPreviewOtp: string | undefined;
+
+    if (created.otpEmailPayload) {
+      const sent = await sendPasswordResetOtpEmailFromServer({
+        toEmail: created.otpEmailPayload.email,
+        recipientName: created.otpEmailPayload.name,
+        otpCode: created.otpEmailPayload.otpCode,
+      });
+      delivered = sent.delivered;
+      deliveryStatus = sent.status;
+      provider = sent.provider;
+      if (!isProdOrStaging && sent.status === 'provider_not_configured') {
+        devPreviewOtp = created.otpEmailPayload.otpCode;
+      }
+    }
+
+    res.json({
+      ok: true,
+      message:
+        deliveryStatus === 'delivery_failed'
+          ? 'Unable to deliver the recovery email right now. Please try again shortly.'
+          : 'If an active account exists for this email address, a 6-digit password recovery code has been sent.',
+      maskedEmail: created.maskedEmail,
+      expiresAt: created.expiresAt,
+      resendAvailableAt: created.resendAvailableAt,
+      cooldownSeconds: created.cooldownSeconds,
+      deliveryMode: delivered ? 'email_provider' : 'local_dev_preview',
+      delivered,
+      deliveryStatus,
+      provider,
+      ...(devPreviewOtp ? { devPreviewOtp } : {}),
+    });
+  });
+
+  app.post('/api/v1/auth/forgot-password/verify-otp', async (req, res) => {
+    if (!verifyCsrf(req, res)) return;
+    const ip = getClientIp(req);
+    const limit = authOtpLimiter.consume(`forgot_verify_otp:${ip}`);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+      res.status(429).json({
+        error: `Too many verification attempts. Please wait ${limit.retryAfterSeconds}s.`,
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: limit.retryAfterSeconds,
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as { email?: string; code?: string };
+    const result = await verifyServerPasswordResetOtp(
+      String(body.email || ''),
+      String(body.code || '')
+    );
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        code: result.code,
+        ...(result.remainingAttempts !== undefined ? { remainingAttempts: result.remainingAttempts } : {}),
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      verified: true,
+      maskedEmail: result.maskedEmail,
+      expiresAt: result.expiresAt,
+    });
+  });
+
+  app.post('/api/v1/auth/forgot-password/reset', async (req, res) => {
+    if (!verifyCsrf(req, res)) return;
+    const ip = getClientIp(req);
+    const limit = authRecoveryLimiter.consume(`forgot_reset_otp:${ip}`);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+      res.status(429).json({
+        error: `Too many password reset attempts. Please wait ${limit.retryAfterSeconds}s.`,
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: limit.retryAfterSeconds,
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as { email?: string; code?: string; newPassword?: string };
+    const result = await completeServerPasswordResetWithOtp({
+      email: String(body.email || ''),
+      code: String(body.code || ''),
+      newPassword: String(body.newPassword || ''),
+    });
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        code: result.code,
+        ...(result.remainingAttempts !== undefined ? { remainingAttempts: result.remainingAttempts } : {}),
+      });
+      return;
+    }
+
+    clearSessionCookie(res);
+    res.json({
+      ok: true,
+      email: result.email,
+      revokedSessionsCount: result.revokedSessionsCount,
+      message: 'Your password has been updated and all previous sessions were signed out.',
     });
   });
 
@@ -2407,6 +2674,20 @@ async function startServer() {
 
   // PRD v6.1 Full-Stack Routes: Admin AI Providers, Feature Flags, System Health, IELTS, Writing/Labs, Notifications
   registerExpressPrd61Routes(app, {
+    resolveRequestSession,
+    verifyCsrf,
+    requireExpressAdmin,
+  });
+
+  // PRD v9.0 Full-Stack Routes: Server-Validated Learning Games, 3D World Progress & Automatic Content Intelligence Pipeline
+  registerExpressPrd90Routes(app, {
+    resolveRequestSession,
+    verifyCsrf,
+    requireExpressAdmin,
+  });
+
+  // Enterprise Admin Control Center Routes: LiveOps, Bilingual Studio, Acoustic Ops, SRS Vault, Trust & Safety, Prompt Governance, Game Cloning
+  registerExpressAdminEnterpriseRoutes(app, {
     resolveRequestSession,
     verifyCsrf,
     requireExpressAdmin,

@@ -21,7 +21,11 @@ import type {
 const ASSIGNABLE_ROLES: AdminRole[] = [
   'learner',
   'moderator',
+  'support_agent',
+  'finance_manager',
+  'compliance_auditor',
   'content_manager',
+  'learning_manager',
   'ai_ops',
   'admin',
   'super_admin',

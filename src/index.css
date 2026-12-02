@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 @theme {
-  --color-navy-950: #05091F;
-  --color-slate-charcoal: #080F2E;
-  --color-electric-blue: #087BFF;
-  --color-neon-cyan: #00D9FF;
-  --color-violet-accent: #873BFF;
-  --color-neon-magenta: #E42BFF;
-  --color-neon-emerald: #16E58B;
+  --color-navy-950: #050814;
+  --color-slate-charcoal: #0B122B;
+  --color-electric-blue: #06B6D4;
+  --color-neon-cyan: #06B6D4;
+  --color-violet-accent: #8B5CF6;
+  --color-neon-magenta: #A855F7;
+  --color-neon-emerald: #10B981;
   --color-warm-amber: #F59E0B;
 
   --font-display: "Plus Jakarta Sans", "Hind Siliguri", ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -18,16 +18,17 @@
 }
 
 :root {
-  /* Reference-Matched Futuristic 3D Midnight Palette */
-  --lv-bg-deep: #05091F;
-  --lv-bg-elevated: #080F2E;
-  --lv-glass-panel: rgba(12, 25, 75, 0.72);
-  --lv-primary-blue: #087BFF;
-  --lv-accent-cyan: #00D9FF;
-  --lv-accent-violet: #873BFF;
-  --lv-accent-magenta: #E42BFF;
-  --lv-accent-emerald: #16E58B;
-  --lv-border-luminous: rgba(96, 165, 250, 0.24);
+  /* Unified Cosmic 3D Glassmorphism Design System */
+  --lv-bg-deep: #050814;
+  --lv-bg-elevated: #0B122B;
+  --lv-glass-panel: rgba(13, 21, 48, 0.62);
+  --lv-primary-blue: #6366F1;
+  --lv-accent-cyan: #06B6D4;
+  --lv-accent-violet: #8B5CF6;
+  --lv-accent-magenta: #A855F7;
+  --lv-accent-emerald: #10B981;
+  --lv-border-luminous: rgba(56, 189, 248, 0.32);
+  --lv-border-violet: rgba(168, 85, 247, 0.32);
 }
 
 @layer base {
@@ -55,7 +56,7 @@
   select,
   textarea,
   summary {
-    outline-color: #00D9FF;
+    outline-color: #06B6D4;
     touch-action: manipulation;
   }
 }
@@ -89,27 +90,27 @@
   text-wrap: balance;
 }
 
-/* The Language Portal — Reference-Matched Midnight Glass & Luminous Cyan-to-Violet Rim */
+/* Unified Cosmic 3D Frosted Glass Panel with Luminous Cyan-to-Violet Rim */
 .lv-portal-panel {
   position: relative;
-  background: linear-gradient(162deg, rgba(16, 26, 68, 0.84) 0%, rgba(8, 14, 42, 0.94) 55%, rgba(12, 16, 48, 0.92) 100%);
-  border: 1px solid rgba(56, 189, 248, 0.34);
+  background: linear-gradient(155deg, rgba(13, 21, 48, 0.72) 0%, rgba(11, 18, 43, 0.88) 55%, rgba(13, 21, 48, 0.78) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.32);
   box-shadow:
-    0 28px 72px rgba(2, 4, 20, 0.86),
-    0 0 0 1px rgba(139, 92, 246, 0.22),
-    0 0 42px rgba(0, 217, 255, 0.14),
-    0 0 68px rgba(135, 59, 255, 0.16),
+    0 24px 64px rgba(2, 5, 18, 0.84),
+    0 0 0 1px rgba(168, 85, 247, 0.18),
+    0 0 36px rgba(6, 182, 212, 0.12),
+    0 0 58px rgba(139, 92, 246, 0.14),
     inset 0 1px 0 rgba(186, 230, 253, 0.24),
     inset 0 -1px 0 rgba(168, 85, 247, 0.18);
-  backdrop-filter: blur(18px);
+  backdrop-filter: blur(20px);
 }
 
 .lv-portal-btn {
-  background: linear-gradient(92deg, #00D2FF 0%, #2684FF 44%, #8E44FF 82%, #B83BFF 100%);
-  background-size: 175% 100%;
+  background: linear-gradient(90deg, #06B6D4 0%, #6366F1 50%, #A855F7 100%);
+  background-size: 165% 100%;
   box-shadow:
-    0 10px 30px rgba(38, 132, 255, 0.42),
-    0 0 24px rgba(0, 217, 255, 0.28),
+    0 10px 30px rgba(99, 102, 241, 0.42),
+    0 0 24px rgba(6, 182, 212, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.36);
   transition:
     background-position 260ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -119,17 +120,18 @@
 
 .lv-portal-btn:hover:not(:disabled) {
   background-position: 100% 0%;
+  transform: translate3d(0, -1px, 0);
   box-shadow:
-    0 14px 36px rgba(142, 68, 255, 0.48),
-    0 0 32px rgba(0, 217, 255, 0.36),
+    0 14px 36px rgba(168, 85, 247, 0.48),
+    0 0 32px rgba(6, 182, 212, 0.36),
     inset 0 1px 0 rgba(255, 255, 255, 0.44);
 }
 
 .lv-portal-btn-violet {
-  background: linear-gradient(92deg, #7C3AED 0%, #6366F1 52%, #3B82F6 100%);
-  background-size: 175% 100%;
+  background: linear-gradient(90deg, #8B5CF6 0%, #6366F1 52%, #06B6D4 100%);
+  background-size: 165% 100%;
   box-shadow:
-    0 10px 28px rgba(124, 58, 237, 0.42),
+    0 10px 28px rgba(139, 92, 246, 0.42),
     0 0 24px rgba(99, 102, 241, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.3);
   transition:
@@ -140,24 +142,25 @@
 
 .lv-portal-btn-violet:hover:not(:disabled) {
   background-position: 100% 0%;
+  transform: translate3d(0, -1px, 0);
   box-shadow:
-    0 14px 34px rgba(124, 58, 237, 0.52),
-    0 0 30px rgba(0, 217, 255, 0.28),
+    0 14px 34px rgba(139, 92, 246, 0.52),
+    0 0 30px rgba(6, 182, 212, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.38);
 }
 
 .lv-auth-input {
-  background: linear-gradient(180deg, rgba(11, 20, 56, 0.88) 0%, rgba(7, 13, 38, 0.94) 100%);
-  border: 1px solid rgba(96, 165, 250, 0.28);
+  background: linear-gradient(180deg, rgba(11, 18, 43, 0.86) 0%, rgba(5, 8, 20, 0.94) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.28);
   box-shadow: inset 0 1px 2px rgba(2, 6, 23, 0.55);
   transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
 }
 
 .lv-auth-input:focus {
-  border-color: rgba(0, 217, 255, 0.85);
+  border-color: rgba(6, 182, 212, 0.85);
   box-shadow:
-    0 0 0 3px rgba(0, 217, 255, 0.16),
-    0 0 18px rgba(0, 217, 255, 0.22),
+    0 0 0 3px rgba(6, 182, 212, 0.16),
+    0 0 18px rgba(6, 182, 212, 0.22),
     inset 0 1px 2px rgba(2, 6, 23, 0.45);
 }
 
@@ -212,42 +215,54 @@
   will-change: transform;
 }
 
-/* Reference-Matched Neon Pill CTA (Cyan -> Electric Blue -> Violet -> Magenta) */
+/* Signature Cyan-to-Violet CTA & Active Pill (Exact Spec: #06B6D4 -> #6366F1 -> #A855F7) */
 .lv-glow-cta {
-  background: linear-gradient(95deg, #00D9FF 0%, #087BFF 36%, #873BFF 72%, #E42BFF 100%);
-  background-size: 185% 100%;
+  background: linear-gradient(90deg, #06B6D4 0%, #6366F1 50%, #A855F7 100%);
+  background-size: 160% 100%;
   box-shadow:
-    0 10px 30px rgba(8, 123, 255, 0.42),
-    0 0 24px rgba(228, 43, 255, 0.26),
+    0 10px 28px rgba(99, 102, 241, 0.42),
+    0 0 24px rgba(168, 85, 247, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.36);
-  transition: background-position 300ms cubic-bezier(0.16, 1, 0.3, 1),
+  transition: background-position 280ms cubic-bezier(0.16, 1, 0.3, 1),
     box-shadow 220ms ease,
-    transform 180ms ease;
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .lv-glow-cta:hover {
   background-position: 100% 0%;
+  transform: translate3d(0, -1px, 0);
   box-shadow:
-    0 14px 38px rgba(0, 217, 255, 0.44),
-    0 0 34px rgba(228, 43, 255, 0.36),
+    0 14px 34px rgba(6, 182, 212, 0.42),
+    0 0 32px rgba(168, 85, 247, 0.38),
     inset 0 1px 0 rgba(255, 255, 255, 0.48);
 }
 
-/* Deep Glassmorphic Card with Luminous Hairline Border */
-.lv-glass-card {
-  background: linear-gradient(155deg, rgba(16, 33, 94, 0.72) 0%, rgba(7, 14, 44, 0.86) 100%);
-  border: 1px solid rgba(96, 165, 250, 0.24);
+.lv-cosmic-active-pill {
+  background: linear-gradient(90deg, rgba(6, 182, 212, 0.24) 0%, rgba(99, 102, 241, 0.22) 52%, rgba(168, 85, 247, 0.24) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.42);
   box-shadow:
-    0 22px 54px rgba(2, 5, 20, 0.72),
-    0 0 28px rgba(8, 123, 255, 0.10),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    0 0 22px rgba(6, 182, 212, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+/* 3D Frosted Glass Panel (rgba(13, 21, 48, 0.62) + backdrop-blur-xl + luminous Cyan->Violet rim) */
+.lv-glass-card {
+  position: relative;
+  background: linear-gradient(155deg, rgba(13, 21, 48, 0.68) 0%, rgba(11, 18, 43, 0.78) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.30);
+  backdrop-filter: blur(20px);
+  box-shadow:
+    0 20px 52px rgba(2, 5, 18, 0.72),
+    0 0 0 1px rgba(168, 85, 247, 0.12),
+    0 0 28px rgba(6, 182, 212, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .lv-glow-surface {
   box-shadow:
     0 20px 54px rgba(2, 6, 22, 0.70),
-    0 0 0 1px rgba(96, 165, 250, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    0 0 0 1px rgba(56, 189, 248, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 .lv-glow-card-hover {
@@ -255,11 +270,13 @@
 }
 
 .lv-glow-card-hover:hover {
-  border-color: rgba(0, 217, 255, 0.56);
+  transform: translate3d(0, -3px, 0);
+  border-color: rgba(6, 182, 212, 0.54);
   box-shadow:
-    0 24px 52px rgba(2, 6, 24, 0.8),
-    0 0 34px rgba(8, 123, 255, 0.24),
-    inset 0 1px 0 rgba(0, 217, 255, 0.28);
+    0 24px 54px rgba(2, 6, 24, 0.82),
+    0 0 0 1px rgba(168, 85, 247, 0.28),
+    0 0 34px rgba(6, 182, 212, 0.22),
+    inset 0 1px 0 rgba(186, 230, 253, 0.28);
 }
 
 /* Animated luminous gradient border for Premium Pricing & Hero Dashboard */
@@ -277,13 +294,13 @@
 
 .lv-glow-border-premium {
   position: relative;
-  background: linear-gradient(125deg, #00D9FF 0%, #087BFF 34%, #873BFF 68%, #E42BFF 100%);
-  background-size: 240% 240%;
+  background: linear-gradient(125deg, #06B6D4 0%, #6366F1 50%, #A855F7 100%);
+  background-size: 220% 220%;
   animation: lv-border-shift 8s ease infinite;
   padding: 1.5px;
   box-shadow:
     0 24px 64px rgba(4, 8, 30, 0.82),
-    0 0 42px rgba(135, 59, 255, 0.26);
+    0 0 42px rgba(168, 85, 247, 0.26);
 }
 
 /* Soft ambient cinematic backdrop gradient animation */
@@ -397,9 +414,121 @@
 
 /* Low-end mobile GPU optimization: reduce expensive blur radius on compact viewports */
 @media (max-width: 640px) {
-  .lv-portal-panel {
+  .lv-portal-panel,
+  .lv-glass-card,
+  .lv-glass-stage {
     backdrop-filter: blur(8px);
   }
+}
+
+/* Flagship 3D Flip-Card & Tactile Micro-Interaction Utilities (Compositor-Only) */
+.lv-flip-card {
+  perspective: 1100px;
+}
+
+.lv-flip-inner {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 340ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lv-flip-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.lv-flip-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.lv-flip-back {
+  transform: rotateY(180deg);
+}
+
+@keyframes lv-xp-float {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.92);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -34px, 0) scale(1);
+  }
+}
+
+.lv-xp-burst {
+  animation: lv-xp-float 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes lv-confetti-fall {
+  0% {
+    opacity: 1;
+    transform: translate3d(var(--cx, 0px), -12px, 0) rotate(0deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--cx-end, 24px), 110px, 0) rotate(var(--cr, 240deg)) scale(0.75);
+  }
+}
+
+.lv-confetti-piece {
+  animation: lv-confetti-fall 1100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.lv-glass-stage {
+  background: linear-gradient(155deg, rgba(13, 21, 48, 0.68) 0%, rgba(11, 18, 43, 0.86) 100%);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow:
+    0 20px 54px rgba(2, 5, 18, 0.72),
+    0 0 0 1px rgba(168, 85, 247, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(20px);
+}
+
+.lv-tactile-btn {
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms ease, background-color 160ms ease;
+}
+
+.lv-tactile-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Global Lite Mode Fallback (Automatic low-end mobile / manual toggle across Landing, Learner & Admin) */
+[data-lite-mode="true"] .lv-glass-card,
+[data-lite-mode="true"] .lv-glass-stage,
+[data-lite-mode="true"] .lv-portal-panel {
+  backdrop-filter: none !important;
+  background: #0B122B !important;
+}
+
+[data-lite-mode="true"] .lv-cosmic-orb,
+[data-lite-mode="true"] .lv-ambient-aura {
+  display: none !important;
+}
+
+[data-lite-mode="true"] .lv-orbit-ring,
+[data-lite-mode="true"] .lv-orbit-ring-rev,
+[data-lite-mode="true"] .lv-orbit-ring-outer,
+[data-lite-mode="true"] .lv-float-slow,
+[data-lite-mode="true"] .lv-wave-bar,
+[data-lite-mode="true"] .lv-acoustic-ring,
+[data-lite-mode="true"] .lv-glow-border-premium,
+[data-lite-mode="true"] .lv-holo-float,
+[data-lite-mode="true"] .lv-holo-pulse,
+[data-lite-mode="true"] .lv-holo-orbit-slow,
+[data-lite-mode="true"] .lv-holo-orbit-rev {
+  animation: none !important;
+}
+
+[data-lite-mode="true"] .lv-parallax-stage {
+  transform: none !important;
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -417,7 +546,9 @@
   .lv-holo-float,
   .lv-holo-pulse,
   .lv-holo-orbit-slow,
-  .lv-holo-orbit-rev {
+  .lv-holo-orbit-rev,
+  .lv-xp-burst,
+  .lv-confetti-piece {
     animation: none !important;
   }
   .lv-parallax-stage {

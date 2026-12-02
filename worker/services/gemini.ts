@@ -1,5 +1,6 @@
 import type { WorkerEnv } from '../types';
 import { generateRandomId } from './crypto';
+import { sanitizeAiPromptInput } from '../../src/domain/redTeamSecurityEngine';
 
 /**
  * Server-side Gemini REST evaluation, audio transcription & TTS for Cloudflare Workers.
@@ -153,6 +154,7 @@ async function invokeSingleGeminiJsonModel<T>(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
+  const boundedPrompt = sanitizeAiPromptInput(params.userPrompt, 12_000);
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -164,11 +166,12 @@ async function invokeSingleGeminiJsonModel<T>(
         contents: [
           {
             role: 'user',
-            parts: [{ text: params.userPrompt }],
+            parts: [{ text: boundedPrompt }],
           },
         ],
         generationConfig: {
           temperature: params.temperature ?? 0.25,
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
         },
       }),

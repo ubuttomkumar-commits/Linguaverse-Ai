@@ -1,7 +1,7 @@
 # LINGUAVERSE AI — Platform Architecture & Phase State
 
-**Status:** Phases 1–6 + Parts 04–12 Complete & Verified  
-**Target Audience:** Bangla-speaking English learners (Pre-A1 to B2) with full `EN` + `বাংলা` UI & bilingual grammar coaching  
+**Status:** PRD v6.1 + PRD v9.0 + Flagship 10x Learner UX + Unified Cosmic 3D Glassmorphism Design System Overhaul (`/` Landing Page, `/app/*` Learner App, & `/admin.html` Enterprise Admin Control Center harmonized on `#050814` Cosmic Navy + `#06B6D4`/`#8B5CF6`/`#A855F7` Frosted Glass + Global `[data-lite-mode="true"]` Fallback) VERIFIED (70 D1 Tables across 7 Forward Migrations, 31 Playable Games, Separate Admin Control Center `dist-admin/`, PWA SW v8 `2026-12-01-v8-cosmic-glass`, 285/285 Tests PASS, Playwright Desktop 1440×900 & Mobile 390×844 Visual QA PASS with 0px overflow & 0 app console errors, Production `dist/` + `dist-admin/` Build & Bundle Secret Scan CLEAN)  
+**Target Audience:** Global & Bangla-speaking learners (Pre-A1 to C2) across 7 Target Languages (`EN`, `ES`, `FR`, `DE`, `JA`, `KO`, `AR`) × 5 Native Explanation Languages (`BN`, `EN`, `HI`, `UR`, `ES`) with zero-start visual/audio scaffolding and full `EN` + `বাংলা` UI  
 **Core Invariant:** Zero fake metrics, zero synthetic streaks/XP, zero stubs. Every metric, score, and log entry is derived strictly from real user actions.
 
 ---
@@ -576,10 +576,97 @@
 - **Remaining Owner-Configured Optional Production Secrets:**
   - `ADMIN_BOOTSTRAP_SECRET` (required before creating the initial Production Super Admin; fails closed cleanly in Production Admin UI until set via Cloudflare Dashboard / `wrangler secret put ADMIN_BOOTSTRAP_SECRET --env production`).
   - `GEMINI_API_KEY` (required to enable live AI Speaking/Transfer evaluations in Staging & Production Workers).
+  - `RESEND_API_KEY` (required to send real verification OTP & password reset emails in Production).
   - Cloudflare R2 activation (Dashboard toggle, API code `10042`) for server-side voice/media object storage.
 
+## Critical Authentication & Registration System Repair Checkpoint (2026-11-28)
 
+- **Root Cause Identified & Eliminated:**
+  - `src/context/AuthContext.tsx` previously called `syncServerRegister()` (`POST /api/v1/auth/register`) and then `repository.register()` (a second `POST /api/v1/auth/register` in `cloudflare-d1` mode against the exact same Cloudflare Worker + D1 database). Request #1 inserted the new Gmail row (`201`) and discarded the response; Request #2 immediately collided with it and returned `HTTP 409: "An account with this email already exists."`. The same double-request bug affected `login()` (2× D1 sessions, 2× lockout strikes) and `logout()`.
+  - Read-only D1 inspection (`linguaverse-db`: `0` users; `linguaverse-db-staging`: `3` users; `users.email TEXT NOT NULL UNIQUE` + `idx_users_email` intact on both) confirmed zero schema corruption and zero synthetic/seeded conflicting user rows.
+- **Fixes Applied:**
+  - Added pure decoupled `src/services/authOrchestrator.ts` (`orchestrateRegister`, `orchestrateLogin`, `orchestrateLogout`) wired into `src/context/AuthContext.tsx` so `cloudflare-d1` mode sends **exactly one** authoritative HTTP request per auth action while `local` mode continues syncing with Express `.data/auth-store.json`.
+  - Hardened `worker/index.ts` and `worker/routes/parts06To12Routes.ts` with `isValidEmailAddress` + `evaluatePasswordStrength` server-side validation, atomic SQLite `UNIQUE constraint` catch returning `409 EMAIL_EXISTS` (zero `500`s on concurrent duplicate registrations), `rememberMe` TTL support (`24h` vs `30d`), and `Retry-After` + structured error codes.
+  - Hardened `src/services/storage/d1ApiRepository.ts`, `src/services/authApi.ts`, `src/services/storage/localRepository.ts`, `server/authStore.ts` (atomic temp-file writes + configurable store path), and `server.ts`.
+  - Upgraded `src/pages/AuthPage.tsx`, `src/pages/ForgotPasswordPage.tsx`, and `src/pages/VerifyEmailPage.tsx` with direct duplicate-email recovery links (`Sign in instead` & `Reset password` with `?email=` prefill) and an honest unconfigured-email-provider notice in production (never exposing OTPs).
+- **Verified Gate Results:** `npm test` (**214 / 214 PASS**, including all 20 mandatory auth scenarios in `worker/authSystem.test.ts`), `npm run verify:db` (`6` migrations, `63` tables, `100%` parity), `npm run build:all` (`dist/` + `dist-admin/`), Wrangler staging & production dry-runs (`0` warnings), `scripts/smoke-test-deployment.mjs` (**6 / 6 PASS**), and Headless Chromium live E2E (`1440×900` & `390×844`, `0px` mobile overflow).
+- **Pending External Deployment Step:** Pushing the repaired commit to GitHub `main` and redeploying Cloudflare Workers + Pages (`staging` and `production`) requires `GITHUB_TOKEN` and `CLOUDFLARE_API_TOKEN` credentials (currently unset in the shell after session compaction).
 
+---
 
+## Phase 2 — PRD v6.1 Stabilization & Complete Verification Checkpoint (2026-11-28)
 
+- **Real Gmail OTP & Separate Forgot Password 6-Digit OTP (`src/domain/otpVerification.ts`, `worker/services/email.ts`, `server/emailService.ts`, `worker/index.ts`, `worker/routes/parts06To12Routes.ts`, `server/authStore.ts`, `server.ts`, `src/pages/VerifyEmailPage.tsx`, `src/pages/ForgotPasswordPage.tsx`, `docs/EMAIL_OTP_SETUP.md`):**
+  - Unbiased rejection-sampled 6-digit OTPs, 5-minute expiry, max 5 incorrect attempts, 60-second resend cooldown, 5 sends/hour/email cap, purpose-scoped SHA-256 hashes (`email_verification` vs `password_reset`) with constant-time comparison, atomic invalidation of prior unused codes, inline `Change email` for unverified accounts (`POST /api/v1/auth/change-email`), full session revocation on password reset, bilingual HTML + plain-text Resend/Brevo email templates with bounded 5xx retry, zero OTP leakage in staging/production, and honest `deliveryStatus` reporting.
+- **Dedicated Bangla-to-English Learning Bridge (PRD v6.1 §31 & v9.0 §5.8):**
+  - Created decoupled domain engine `src/domain/banglaBridgeEngine.ts` + deterministic unit tests `src/domain/banglaBridgeEngine.test.ts` (8 Bangla-L1 interference & SOV→SVO patterns, 6 multi-register meaning-based prompts, L1 interference detector, Gradual English-Only mode, honest `deterministic_rules` vs `gemini_ai` provenance, regional variation respect).
+  - Added full Express + Cloudflare Worker parity (`GET /api/v1/bangla-bridge/catalog`, `POST /api/v1/bangla-bridge/evaluate` in `server/prd61Routes.ts`, `server/geminiPrd61Coach.ts`, `worker/routes/prd61Routes.ts`, `src/services/prd61Api.ts`) with session auth (`401`), CSRF, rate limiting (`20/min`), and XML prompt-injection isolation.
+  - Added dedicated `BanglaBridgeLabPanel.tsx` as 4th tab inside `/app/writing` (`WritingAndLabsPage.tsx`) with `/bangla-bridge` route alias in `src/App.tsx`.
+- **Verified Gate Results (PRD v6.1 Baseline Ready for Phase 3 v9.0 Upgrade):**
+  - `npm test`: **224 / 224 PASS** (`0` fail, `0` skipped, 14 suites — including `banglaBridgeEngine.test.ts` and Worker Bangla Bridge parity test).
+  - `npm run verify:db`: **PASS** (`63` tables, `6` forward-only migrations `0001–0006`, `100%` parity).
+  - `npm run build:all`: **PASS** (`dist/` + `dist-admin/`, `0` errors).
+  - Wrangler staging & production `--dry-run`: **PASS** (`0` warnings, `1088.81 KiB` / `218.80 KiB` gzip).
+  - External credential blockers unchanged (`RESEND_API_KEY` / `EMAIL_PROVIDER_API_KEY`, `CLOUDFLARE_API_TOKEN`, `GITHUB_TOKEN`, R2 code `10042`, external payment/OAuth secrets).
 
+---
+
+## Phase 3 & Phase 4 — PRD v9.0 Upgrade, Verification & §32 Final Delivery Report (2026-11-28)
+
+- **PRD v9.0 Systems Implemented & Verified (Zero Regression on PRD v6.1):**
+  - **Additive D1 Migration `0007` (`70` total tables):** `learning_games`, `game_sessions`, `world_realm_progress`, `content_sources`, `content_pipeline_items`, `content_pipeline_revisions`, and `user_extended_roles` (with non-destructive `ROLLBACK_0007` and `100%` `schema.sql` parity).
+  - **Server-Validated Learning Games Engine (`/app/games`):** 8 built-in skill-mapped games, stripped public answer keys, server-authoritative grading, anti-cheat speed checks, `409` replay lock, and Daily Quests.
+  - **Hybrid 3D Learning Universe (`/app/world`):** Lazy-loaded Three.js 8-realm floating archipelago with software-WebGL fence-synced rendering, collapsible opaque dock, and instant **2D / 2.5D Accessible Map** fallback.
+  - **Automatic Learning Content Intelligence Pipeline:** SSRF-safe approved source registry, mandatory license/attribution provenance, duplicate fingerprinting, unsafe markup screening, human review gate, Cloudflare Cron auto-publishing, revision history, and rollback.
+  - **10-Role RBAC & Separate Admin Surface (`dist-admin/`):** Added `learning_manager`, `support_agent`, `finance_manager`, and `compliance_auditor` with **Games Manager** and **Content Pipeline** tabs.
+- **Phase 4 Verified Gate Results:**
+  - `npm run verify:db`: **PASS** (`7` forward migrations, `70` tables, `100%` parity, `0` FK violations, upgrade & rollback preserved user data).
+  - `npm run lint` (`tsc --noEmit`): **PASS** (`0` errors).
+  - `npm test`: **242 / 242 PASS** (`0` fail, `0` skipped, `13` suites).
+  - `npm run build:all`: **PASS** (`dist/` + `dist-admin/`, `dist/manifest.webmanifest` `736 B`, `dist/sw.js` `5,953 B`).
+  - `npx wrangler deploy --dry-run` (`staging` & `production`): **PASS** (`1211.17 KiB` / `245.49 KiB` gzip).
+  - Security & Dependency Scans: Frontend bundle secret scan **CLEAN (`0` matches)**; `bun audit` **0 vulnerabilities across 219 packages**; Live local HTTP smoke **9 / 9 PASS**.
+  - Live Headless Chromium E2E (`playwright-cli`): Verified 3× Landing reloads (`5509+` chars, zero blank screens), full Signup → 6-digit OTP → Onboarding → Vocabulary Quest (`100%`, `3` stars, `+50 XP`) → 3D World + 2D Map (`0px` mobile overflow) → Separate Admin Bootstrap (`Games Manager`, `Content Pipeline`, `Users`, `Audit Log`) with `0` application console errors.
+- **Canonical Delivery Report:** `docs/FINAL_DELIVERY_REPORT.md` (PRD v9.0 §32.1–§32.8).
+- **External Blockers Remaining:** `.git`/`GITHUB_TOKEN` (remote push), `CLOUDFLARE_API_TOKEN` (remote D1 `0007` + Workers/Pages deploy), `RESEND_API_KEY`, `GEMINI_API_KEY`, `ADMIN_BOOTSTRAP_SECRET`, and optional R2/Stripe/SSLCommerz/Google OAuth secrets.
+
+---
+
+## Phase 5 — Unified 7-App Learner Activation & Enterprise 3D Admin Control Center Upgrade (2026-11-30)
+
+- **Part 1: Learner App 7-App Benchmark Activation (`dist/`):**
+  - Unblocked verified auth redirects (`src/pages/AuthPage.tsx`, `src/pages/VerifyEmailPage.tsx`, `src/pages/AuthSuccessPage.tsx`) so verified users route directly to `/app` with immediate access to Desktop Sidebar, Mobile Bottom Nav, and the `Prd90EcosystemLaunchpad` cards (`/app/games`, `/app/world`, `/app/reader`, `/app/beginner`, `/app/improve`, `/app/transfer`, `/app/ielts`, `/app/community`, `/app/tutor`, `/app/speaking`).
+  - Expanded playable game catalog to **31 server-validated games** across all 7 categories (`learningGameCatalogExtended.ts`, `learningGameEngine.ts`, idempotently seeded in `db/seeds/seed_reference_data.sql`) and incremented PWA Service Worker cache (`public/sw.js` v5) to purge stale bundles.
+- **Part 2: Enterprise 3D Admin Control Center (`dist-admin/` & `/admin`):**
+  - Created pure decoupled domain engine `src/domain/adminEnterpriseOpsEngine.ts` + 5 unit tests (`adminEnterpriseOpsEngine.test.ts`), frontend client `src/services/adminEnterpriseApi.ts`, and full Cloudflare Worker + Express API parity (`worker/routes/adminEnterpriseRoutes.ts`, `server/adminEnterpriseRoutes.ts`) persisting strictly in existing D1 tables (`system_settings`, `learning_games`, `prompt_versions`, `sessions`, `audit_logs`) with zero schema breakage (preserving 70-table parity).
+  - Upgraded **Executive Overview (`AdminOverviewTab.tsx`, `AdminNeuralMemoryCanvas.tsx`)** with persistent `3D HUD: ON` / `Lite Mode: ON` toggle (`lv_admin_hud_lite_mode`) plus real-DB CEFR `Pre-A1`–`C2` distribution, Mistake Memory Hotspots, and AI/Game Funnel telemetry (honest zero states).
+  - Upgraded **Game Management (`AdminGamesTab.tsx`)** with Duolingo-style LiveOps rules (XP multiplier, Streak Freeze protection, Daily/Weekly Quest targets, Live Event scheduler), live Completion & Drop-Off Funnel, and 1-click **Clone** action.
+  - Added **Bilingual Dialogue & Grammar Studio (`AdminBilingualStudioTab.tsx`)** (Babbel-inspired side-by-side EN + বাংলা/HI/UR/ES dialogue, cultural note & inline grammar popup authoring with Live Learner Preview) and **Acoustic Ops & SRS Vault (`AdminAcousticSrsTab.tsx`)** (ELSA-inspired STT/accent-fairness calibration + false pronunciation flag queue, and Memrise-inspired SRS interval/active-production mastery gate + HTTPS-only phrase deck vault).
+  - Upgraded **Community Moderation (`AdminModerationTab.tsx`)** with HelloTalk-safe Trust & Safety controls (`COMMUNITY_DIRECT_MESSAGING_ENABLED = false` hard-locked, banned-word filters, rate/auto-hide limits, Turnstile toggles, and 1-click Revoke Sessions / Suspend & Revoke All) and **AI Provider Management (`AdminAiProvidersTab.tsx`)** with **Versioned System Prompts & 1-Click Rollback**.
+  - Upgraded **Curriculum Management (`AdminControlCenterPage.tsx`)** CEFR level input to exact `Pre-A1`–`C2` selector.
+- **Verified Gate Results:**
+  - `npm run lint` (`tsc --noEmit`): **PASS (`0` errors)**.
+  - `npm test`: **276 / 276 PASS** (`0` fail, `0` skipped, `13` suites — including `adminEnterpriseOpsEngine.test.ts` and `workerParity.test.ts` Enterprise Admin parity test).
+  - `npm run verify:db`: **PASS** (`7` forward migrations, `70` tables, `100%` schema parity, `31` seeded games, `2` seeded sources, idempotent, `0` FK violations).
+  - `VITE_API_BASE_URL=https://linguaverse-ai-api-prod.uttombarmon45.workers.dev npm run build:all`: **PASS** (`dist/` + `dist-admin/`), bundle secret scan **CLEAN (`0` secrets, `0` localhost leaks)**, `wrangler deploy --dry-run --env production` **PASS**.
+  - Headless Chromium E2E (`playwright-cli`): Verified fresh Registration → 6-digit OTP → direct `/app` Launchpad (`0px` overflow) → Mobile `390×844` `/app/games` (`0px` overflow) → Separate Admin `/admin.html` Super Admin bootstrap, 3D HUD + Lite Mode toggle, and Bilingual Dialogue Studio layout fix (`0` app console errors).
+- **Pending External Deployment Step:** `CLOUDFLARE_API_TOKEN` is unset in this container environment. Run `CLOUDFLARE_API_TOKEN="<token>" ./scripts/deploy-production.sh production` (and optionally `staging`) to apply remote D1 seed/migrations and deploy the Worker, Learner Pages (`dist/`), and Admin Pages (`dist-admin/`).
+
+---
+
+## Phase 6 — Unified Cosmic 3D Glassmorphism Design System Overhaul (2026-12-01)
+
+- **Unified Visual Tokens & Global Lite Mode (`src/index.css`, `public/sw.js`):**
+  - Applied global Cosmic 3D Glassmorphism tokens (`--lv-bg-deep: #050814`, `--lv-bg-elevated: #0B122B`, `--lv-glass-panel: rgba(13, 21, 48, 0.62)`, `--lv-accent-cyan: #06B6D4`, `--lv-primary-blue: #6366F1`, `--lv-accent-violet: #8B5CF6`, `--lv-accent-magenta: #A855F7`), frosted `.lv-glass-card` / `.lv-glass-stage` / `.lv-portal-panel` luminous gradient borders, signature Cyan-to-Violet `.lv-glow-cta` / `.lv-cosmic-active-pill` pills, and global `[data-lite-mode="true"]` CSS overrides for low-end mobile devices.
+  - Bumped PWA Service Worker cache to `2026-12-01-v8-cosmic-glass` (`linguaverse-shell-v8`, `linguaverse-fonts-v8`).
+- **Public Landing Page (`/`) Blueprint Execution:**
+  - Harmonized `PublicHeader.tsx`, `HeroCommunicationCore.tsx`, `LanguagesPricingSection.tsx`, `InteractiveShowcaseSection.tsx`, `LandingPage.tsx`, and `PublicFooter.tsx` with floating Cosmic Glass navigation, tilted 3D Floating Glass HUD backlit by the 3D Globe & neon orbital rings, live language-flag pill synchronization (`data-testid="lang-flag-pill-{code}"` updating Hero preview phrases & Web Speech TTS live), deduplicated anchor IDs, honest Free/Premium cards + 3D Crystal Diamond, and global Lite Mode toggle.
+- **Learner App (`/app/*`) & Enterprise Admin Control Center (`/admin.html`) Harmonization:**
+  - Upgraded `LearnerShell.tsx`, `AdminLoginPage.tsx`, `AuthenticatedAdminPortal.tsx`, and `AdminControlCenterPage.tsx` with identical `#050814` Cosmic Navy surfaces, ambient Cyan/Violet glow orbs, frosted glass sidebars/headers, Cyan-to-Violet active pills, and persistent Lite Mode toggles — preserving 100% of 70 D1 tables, `/api/v1/*` routes, RBAC, and audit logs.
+- **Verified Gate Results:**
+  - `npm run lint` (`tsc --noEmit`): **PASS (`0` errors)**.
+  - `npm test`: **285 / 285 PASS** (`0` fail, `13` suites).
+  - `npm run verify:db`: **PASS** (`70` tables, `7` migrations, `0` FK violations, `31` seeded games).
+  - `VITE_API_BASE_URL=https://linguaverse-ai-api-prod.uttombarmon45.workers.dev npm run build:all`: **PASS** (`dist/` + `dist-admin/`), bundle secret scan **CLEAN (`0` matches)**.
+  - Playwright Headless Chromium Visual & Interactive QA: Desktop `1440×900` & Mobile `390×844` on `/`, `/login`, and `/admin.html` verified (`0px` horizontal overflow, `0` application console errors, interactive Japanese flag pill live Hero update confirmed, Lite Mode toggle verified).
+- **Deployment Command:** Run `CLOUDFLARE_API_TOKEN="<your-token>" bash scripts/deploy-production.sh` from your terminal to deploy the Cloudflare Worker, Learner Pages (`dist/`), and Admin Pages (`dist-admin/`).

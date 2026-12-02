@@ -48,10 +48,63 @@ export interface PasswordResetCompleteResult {
   message: string;
 }
 
+export interface PasswordResetOtpRequestResult {
+  ok: true;
+  message: string;
+  maskedEmail: string;
+  expiresAt: string;
+  resendAvailableAt: string;
+  cooldownSeconds: number;
+  deliveryMode: 'email_provider' | 'local_dev_preview';
+  delivered: boolean;
+  deliveryStatus: 'sent' | 'provider_not_configured' | 'delivery_failed';
+  provider: 'resend' | 'brevo' | 'none';
+  devPreviewOtp?: string;
+}
+
+export interface PasswordResetOtpVerifyResult {
+  ok: true;
+  verified: true;
+  maskedEmail: string;
+  expiresAt: string;
+}
+
 let cachedCsrfToken: string | null = null;
 
 export function resetCachedCsrfToken(): void {
   cachedCsrfToken = null;
+}
+
+const AUTH_REQUEST_TIMEOUT_MS = 12_000;
+
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId =
+    controller && !init.signal
+      ? setTimeout(() => controller.abort(), AUTH_REQUEST_TIMEOUT_MS)
+      : null;
+
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: init.signal ?? controller?.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      const timeoutErr = new Error(
+        'The request timed out. Please check your connection and try again.'
+      ) as Error & { code?: string };
+      timeoutErr.code = 'REQUEST_TIMEOUT';
+      throw timeoutErr;
+    }
+    const netErr = new Error(
+      'Unable to reach the authentication server. Please check your internet connection and try again.'
+    ) as Error & { code?: string };
+    netErr.code = 'NETWORK_ERROR';
+    throw netErr;
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
 }
 
 export async function ensureCsrfToken(forceRefresh = false): Promise<string> {
@@ -59,7 +112,7 @@ export async function ensureCsrfToken(forceRefresh = false): Promise<string> {
   if (getConfiguredApiBase()) return '';
   if (cachedCsrfToken && !forceRefresh) return cachedCsrfToken;
   try {
-    const res = await fetch(resolveApiUrl('/api/v1/auth/csrf'), {
+    const res = await fetchWithTimeout(resolveApiUrl('/api/v1/auth/csrf'), {
       method: 'GET',
       credentials: getApiCredentialsMode(),
     });
@@ -86,7 +139,7 @@ export async function buildCsrfHeaders(
 
 export async function fetchAuthProviders(): Promise<AuthProvidersInfo> {
   try {
-    const res = await fetch(resolveApiUrl('/api/v1/auth/providers'), {
+    const res = await fetchWithTimeout(resolveApiUrl('/api/v1/auth/providers'), {
       method: 'GET',
       credentials: getApiCredentialsMode(),
     });
@@ -108,7 +161,7 @@ export async function fetchAuthProviders(): Promise<AuthProvidersInfo> {
 async function postWithCsrf<T>(url: string, body: Record<string, unknown>): Promise<T> {
   const sendRequest = async (forceRefresh: boolean) => {
     const headers = await buildCsrfHeaders({ 'Content-Type': 'application/json' }, forceRefresh);
-    return fetch(resolveApiUrl(url), {
+    return fetchWithTimeout(resolveApiUrl(url), {
       method: 'POST',
       credentials: getApiCredentialsMode(),
       headers,
@@ -149,9 +202,12 @@ export async function syncServerRegister(payload: {
   try {
     await postWithCsrf('/api/v1/auth/register', payload);
   } catch (err) {
-    // Allow 409 when user already mirrored; propagate rate-limit 429
     const status = (err as { status?: number })?.status;
-    if (status === 429) throw err;
+    // Propagate authoritative backend validation, duplicate-email, and rate-limit responses;
+    // only allow offline/static-preview fallback when no local Express API is present.
+    if (status === 400 || status === 409 || status === 429) {
+      throw err;
+    }
   }
 }
 
@@ -216,7 +272,7 @@ export async function validateResetTokenApi(token: string): Promise<ResetTokenVa
       messageBn: 'কোনো পাসওয়ার্ড রিসেট টোকেন পাওয়া যায়নি।',
     };
   }
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     resolveApiUrl(`/api/v1/auth/reset-password/validate?token=${encodeURIComponent(token.trim())}`),
     {
       method: 'GET',
@@ -231,4 +287,54 @@ export async function completePasswordResetApi(payload: {
   newPassword: string;
 }): Promise<PasswordResetCompleteResult> {
   return postWithCsrf<PasswordResetCompleteResult>('/api/v1/auth/reset-password', payload);
+}
+
+export async function requestPasswordResetOtpApi(
+  email: string
+): Promise<PasswordResetOtpRequestResult> {
+  return postWithCsrf<PasswordResetOtpRequestResult>('/api/v1/auth/forgot-password/otp', {
+    email: email.trim().toLowerCase(),
+  });
+}
+
+export async function verifyPasswordResetOtpApi(payload: {
+  email: string;
+  code: string;
+}): Promise<PasswordResetOtpVerifyResult> {
+  return postWithCsrf<PasswordResetOtpVerifyResult>('/api/v1/auth/forgot-password/verify-otp', {
+    email: payload.email.trim().toLowerCase(),
+    code: payload.code.replace(/\D/g, '').slice(0, 6),
+  });
+}
+
+export async function completePasswordResetWithOtpApi(payload: {
+  email: string;
+  code: string;
+  newPassword: string;
+}): Promise<PasswordResetCompleteResult> {
+  return postWithCsrf<PasswordResetCompleteResult>('/api/v1/auth/forgot-password/reset', {
+    email: payload.email.trim().toLowerCase(),
+    code: payload.code.replace(/\D/g, '').slice(0, 6),
+    newPassword: payload.newPassword,
+  });
+}
+
+export async function syncServerChangePendingEmail(newEmail: string): Promise<{
+  user?: ServerAuthUser;
+  otpDelivery?: {
+    email: string;
+    expiresAt: string;
+    resendAvailableAt: string;
+    deliveryMode: 'email_provider' | 'local_dev_preview';
+    delivered?: boolean;
+    deliveryStatus?: 'sent' | 'provider_not_configured' | 'delivery_failed';
+    provider?: 'resend' | 'brevo' | 'none';
+    hourlyRemaining?: number;
+    deliveryError?: string;
+    devPreviewOtp?: string;
+  };
+}> {
+  return postWithCsrf('/api/v1/auth/change-email', {
+    newEmail: newEmail.trim().toLowerCase(),
+  });
 }

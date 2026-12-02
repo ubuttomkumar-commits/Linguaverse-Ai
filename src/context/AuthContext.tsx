@@ -16,10 +16,16 @@ import {
 import { computeTotalVerifiedXp } from '../domain/gamificationEngine';
 import { appendAuditLog } from '../services/governanceStore';
 import {
+  syncServerChangePendingEmail,
   syncServerLogin,
   syncServerLogout,
   syncServerRegister,
 } from '../services/authApi';
+import {
+  orchestrateLogin,
+  orchestrateLogout,
+  orchestrateRegister,
+} from '../services/authOrchestrator';
 import { clearAllAudioBlobs } from '../utils/audioBlobStore';
 import { clearUserAcademyState } from '../services/academyStateStore';
 import { clearUserSpeakingState } from '../services/speakingStateStore';
@@ -113,6 +119,9 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   verifyEmailOtp: (code: string) => Promise<UserAccount>;
   resendEmailOtp: () => Promise<EmailOtpDeliveryInfo>;
+  changePendingEmail: (
+    newEmail: string
+  ) => Promise<{ user: UserAccount; otpDelivery: EmailOtpDeliveryInfo }>;
   applyPasswordResetSync: (email: string, newPassword: string) => Promise<void>;
   updateProfile: (patch: UpdateProfilePayload) => Promise<void>;
   submitDiagnostic: (
@@ -265,14 +274,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [hydrateFromResult]);
 
   const register = useCallback(async (payload: RegisterPayload) => {
-    // Register in backend auth store (scrypt + rate limiting + CSRF) while preserving learner repository
-    await syncServerRegister({
-      name: payload.name,
-      email: payload.email,
-      password: payload.password,
-      plan: payload.plan,
-    });
-    const result = await repository.register(payload);
+    const result = await orchestrateRegister(repository, payload, { syncServerRegister });
     setUser(result.user);
     setProfile(result.profile);
     setLatestDiagnostic(result.latestDiagnostic);
@@ -293,43 +295,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(
     async (payload: LoginPayload) => {
-      const serverCheck = await syncServerLogin({
-        email: payload.email,
-        password: payload.password,
-        rememberMe: payload.rememberMe,
-      });
-      if (!serverCheck.ok && serverCheck.status === 429) {
-        throw new Error(serverCheck.error || 'Too many sign-in attempts. Please wait and try again.');
-      }
-      try {
-        const result = await repository.login(payload);
-        hydrateFromResult(result);
-        return result.user;
-      } catch (localErr) {
-        if (serverCheck.ok && serverCheck.user && repository.hydrateServerUser) {
-          const hydrated = await repository.hydrateServerUser({
-            id: serverCheck.user.id,
-            name: serverCheck.user.name,
-            email: serverCheck.user.email,
-            password: payload.password,
-            role: serverCheck.user.role,
-            plan: serverCheck.user.plan,
-            emailVerified: serverCheck.user.emailVerified,
-            createdAt: serverCheck.user.createdAt,
-            rememberMe: payload.rememberMe,
-          });
-          hydrateFromResult(hydrated);
-          return hydrated.user;
-        }
-        throw localErr;
-      }
+      const result = await orchestrateLogin(repository, payload, { syncServerLogin });
+      hydrateFromResult(result);
+      return result.user;
     },
     [hydrateFromResult]
   );
 
   const logout = useCallback(async () => {
-    await syncServerLogout();
-    await repository.logout();
+    await orchestrateLogout(repository, { syncServerLogout });
     notifyServiceWorkerLogout();
     setUser(null);
     setProfile(null);
@@ -386,6 +360,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     writeStoredOtpDelivery(user.id, info);
     return info;
   }, [user]);
+
+  const changePendingEmail = useCallback(
+    async (newEmail: string) => {
+      if (!user) throw new Error('Not authenticated.');
+      if (repository.mode === 'local') {
+        try {
+          await syncServerChangePendingEmail(newEmail);
+        } catch (err) {
+          const status = (err as { status?: number })?.status;
+          if (status === 400 || status === 409 || status === 429) {
+            throw err;
+          }
+        }
+      }
+      const res = await repository.changePendingEmail(user.id, newEmail);
+      setUser(res.user);
+      setPendingOtpDelivery(res.otpDelivery);
+      writeStoredOtpDelivery(res.user.id, res.otpDelivery);
+      return res;
+    },
+    [user]
+  );
 
   const updateProfile = useCallback(
     async (patch: UpdateProfilePayload) => {
@@ -647,6 +643,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         logout,
         verifyEmailOtp,
         resendEmailOtp,
+        changePendingEmail,
         applyPasswordResetSync,
         updateProfile,
         submitDiagnostic,

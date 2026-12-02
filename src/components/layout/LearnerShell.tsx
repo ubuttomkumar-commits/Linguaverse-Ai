@@ -8,9 +8,12 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  Compass,
   CreditCard,
   AlertTriangle,
   FlaskConical,
+  Gamepad2,
+  Gauge,
   GraduationCap,
   HelpCircle,
   History,
@@ -28,6 +31,8 @@ import {
   Sparkles,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -51,6 +56,8 @@ import {
 import { runOptimisticMutation } from '../../services/queryCache';
 import { prefetchRouteChunk } from '../../utils/routePrefetch';
 import { useRealtimeEvents } from '../../hooks/useRealtimeEvents';
+import { useLandingLiteMode } from '../../hooks/useLandingLiteMode';
+import { useSoundFx } from '../../utils/soundFx';
 import type { PersistedUserNotification } from '../../domain/notificationsEngine';
 
 interface LearnerShellProps {
@@ -102,9 +109,51 @@ function loadSidebarCollapsed(): boolean {
   }
 }
 
+function SoundFxHeaderToggle({ lang }: { lang: 'en' | 'bn' }) {
+  const { muted, toggleMuted } = useSoundFx();
+  return (
+    <button
+      type="button"
+      onClick={toggleMuted}
+      aria-pressed={!muted}
+      aria-label={
+        muted
+          ? lang === 'bn'
+            ? 'সাউন্ড এফেক্ট চালু করুন'
+            : 'Unmute sound effects'
+          : lang === 'bn'
+            ? 'সাউন্ড এফেক্ট বন্ধ করুন'
+            : 'Mute sound effects'
+      }
+      title={
+        muted
+          ? lang === 'bn'
+            ? 'সাউন্ড এফেক্ট বন্ধ (চালু করতে ক্লিক করুন)'
+            : 'Sound FX muted (click to enable)'
+          : lang === 'bn'
+            ? 'সাউন্ড এফেক্ট চালু'
+            : 'Sound FX on'
+      }
+      data-testid="top-sound-fx-toggle"
+      className={`inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+        muted
+          ? 'border-slate-800 bg-[#0B122C] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+          : 'border-cyan-400/40 bg-cyan-500/10 text-cyan-300 hover:border-cyan-300 hover:text-white'
+      }`}
+    >
+      {muted ? (
+        <VolumeX className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <Volume2 className="h-4 w-4" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
 export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
   const { lang, t } = useLanguage();
   const { user, profile, latestDiagnostic, lessonMastery, mistakes, logout } = useAuth();
+  const { liteMode, toggleLiteMode } = useLandingLiteMode();
   const navigate = useNavigate();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(loadSidebarCollapsed);
@@ -350,30 +399,29 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
 
   const primaryNavItems = [
     { to: '/app', label: lang === 'bn' ? 'ড্যাশবোর্ড' : 'Dashboard', icon: Home, end: true },
+    { to: '/app/games', label: lang === 'bn' ? 'গেম সেন্টার' : 'Game Center', icon: Gamepad2, end: false },
+    { to: '/app/world', label: lang === 'bn' ? '৩ডি ইউনিভার্স' : '3D World', icon: Compass, end: false },
     { to: '/app/learn', label: lang === 'bn' ? 'আমার শিক্ষা' : 'My Learning', icon: BookOpen, end: false },
-    { to: '/app/speak', label: t.learnerNav.speak, icon: Mic, end: false },
+    { to: '/app/speaking', label: lang === 'bn' ? 'AI টিউটর ও স্পিকিং' : 'AI Tutor & Speaking', icon: Mic, end: false },
+    { to: '/app/beginner', label: lang === 'bn' ? 'বিগিনার স্টুডিও' : 'Beginner Studio', icon: Sparkles, end: false },
+    { to: '/app/reader', label: lang === 'bn' ? 'ইমার্সন রিডার' : 'Immersion Reader', icon: BookOpen, end: false },
     { to: '/app/improve', label: t.learnerNav.improve, icon: AlertCircle, end: false },
-    { to: '/app/transfer-lab', label: t.learnerNav.transferLab, icon: FlaskConical, end: false },
-    {
-      to: '/app/replay',
-      label: lang === 'bn' ? 'রিপ্লে লাইব্রেরি' : 'Replay',
-      icon: History,
-      end: false,
-    },
+    { to: '/app/transfer', label: t.learnerNav.transferLab, icon: FlaskConical, end: false },
+    { to: '/app/ielts', label: lang === 'bn' ? 'IELTS মক' : 'IELTS Prep', icon: GraduationCap, end: false },
+    { to: '/app/community', label: lang === 'bn' ? 'কমিউনিটি' : 'Community', icon: Users, end: false },
+  ];
+
+  const secondaryNavItems = [
     {
       to: '/app/progress',
       label: lang === 'bn' ? 'DNA ও অগ্রগতি' : 'DNA & Progress',
       icon: BarChart3,
       end: false,
     },
-    { to: '/app/settings', label: t.learnerNav.settings, icon: Settings, end: false },
-  ];
-
-  const secondaryNavItems = [
     {
-      to: '/app/ielts',
-      label: lang === 'bn' ? 'IELTS ও পরীক্ষা' : 'IELTS & Exams',
-      icon: GraduationCap,
+      to: '/app/vocabulary',
+      label: lang === 'bn' ? 'ভোকাবুলারি ডেক' : 'Vocabulary SRS',
+      icon: Layers,
       end: false,
     },
     {
@@ -383,15 +431,9 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
       end: false,
     },
     {
-      to: '/app/vocabulary',
-      label: lang === 'bn' ? 'ভোকাবুলারি ডেক' : 'Vocabulary',
-      icon: Layers,
-      end: false,
-    },
-    {
-      to: '/app/community',
-      label: lang === 'bn' ? 'কমিউনিটি' : 'Community',
-      icon: Users,
+      to: '/app/replay',
+      label: lang === 'bn' ? 'রিপ্লে লাইব্রেরি' : 'Replay Library',
+      icon: History,
       end: false,
     },
     {
@@ -406,15 +448,16 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
       icon: CreditCard,
       end: false,
     },
+    { to: '/app/settings', label: t.learnerNav.settings, icon: Settings, end: false },
   ];
 
   // Primary 5 items in mobile bottom bar (concise labels so zero ellipsis on 390px screens)
   const mobileBottomItems = [
     { to: '/app', label: lang === 'bn' ? 'হোম' : 'Home', icon: Home, end: true },
+    { to: '/app/games', label: lang === 'bn' ? 'গেমস' : 'Games', icon: Gamepad2, end: false },
+    { to: '/app/world', label: lang === 'bn' ? '৩ডি' : 'World', icon: Compass, end: false },
     { to: '/app/learn', label: lang === 'bn' ? 'শিখুন' : 'Learn', icon: BookOpen, end: false },
-    { to: '/app/speak', label: lang === 'bn' ? 'স্পিক' : 'Speak', icon: Mic, end: false },
-    { to: '/app/improve', label: lang === 'bn' ? 'ভুল' : 'Improve', icon: AlertCircle, end: false },
-    { to: '/app/progress', label: lang === 'bn' ? 'অগ্রগতি' : 'Progress', icon: BarChart3, end: false },
+    { to: '/app/speaking', label: lang === 'bn' ? 'স্পিক' : 'Speak', icon: Mic, end: false },
   ];
 
   const handleLogout = async () => {
@@ -439,25 +482,25 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
                 onTouchStart={() => prefetchRouteChunk(item.to)}
                 onClick={onItemClick}
                 title={collapsed ? item.label : undefined}
-                className={({ isActive }) =>
-                  `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all whitespace-nowrap ${
-                    collapsed ? 'justify-center px-2' : ''
-                  } ${
-                    isActive
-                      ? 'border border-cyan-400/35 bg-[linear-gradient(90deg,rgba(0,217,255,0.16)_0%,rgba(124,58,237,0.16)_100%)] text-white shadow-[0_0_20px_rgba(0,217,255,0.12)]'
-                      : 'border border-transparent text-slate-400 hover:bg-[#101A3E]/80 hover:text-slate-100'
-                  }`
-                }
-              >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {!collapsed && <span className="truncate">{item.label}</span>}
-              </NavLink>
-            );
-          })}
-        </nav>
+                  className={({ isActive }) =>
+                    `group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all whitespace-nowrap ${
+                      collapsed ? 'justify-center px-2' : ''
+                    } ${
+                      isActive
+                        ? 'lv-cosmic-active-pill text-white font-semibold'
+                        : 'border border-transparent text-slate-400 hover:bg-[#0B122B]/80 hover:text-slate-100'
+                    }`
+                  }
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  {!collapsed && <span className="truncate">{item.label}</span>}
+                </NavLink>
+              );
+            })}
+          </nav>
 
         {/* Practice & Ecosystem Modules */}
-        <div className="border-t border-slate-800/80 pt-4">
+        <div className="border-t border-cyan-400/15 pt-4">
           {!collapsed && (
             <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               {lang === 'bn' ? 'অতিরিক্ত মডিউল' : 'Workspace'}
@@ -481,8 +524,8 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
                       collapsed ? 'justify-center px-2' : ''
                     } ${
                       isActive
-                        ? 'border border-cyan-400/35 bg-[linear-gradient(90deg,rgba(0,217,255,0.16)_0%,rgba(124,58,237,0.16)_100%)] text-white shadow-[0_0_20px_rgba(0,217,255,0.12)]'
-                        : 'border border-transparent text-slate-400 hover:bg-[#101A3E]/80 hover:text-slate-100'
+                        ? 'lv-cosmic-active-pill text-white font-semibold'
+                        : 'border border-transparent text-slate-400 hover:bg-[#0B122B]/80 hover:text-slate-100'
                     }`
                   }
                 >
@@ -552,22 +595,31 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
   );
 
   return (
-    <div className="min-h-screen bg-[#05091F] text-slate-100">
+    <div
+      data-lite-mode={liteMode ? 'true' : 'false'}
+      className="relative min-h-screen bg-[#050814] text-slate-100"
+    >
+      {/* Subtle Ambient Cyan & Electric Violet Volumetric Glow Orbs (Auto-hidden in Lite Mode) */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        <div className="lv-cosmic-orb absolute -left-32 -top-24 h-[460px] w-[460px] rounded-full bg-[radial-gradient(circle,rgba(6,182,212,0.14)_0%,rgba(99,102,241,0.06)_50%,transparent_75%)] blur-3xl" />
+        <div className="lv-cosmic-orb absolute -right-36 bottom-[10%] h-[500px] w-[500px] rounded-full bg-[radial-gradient(circle,rgba(139,92,246,0.15)_0%,rgba(168,85,247,0.07)_52%,transparent_76%)] blur-3xl" />
+      </div>
+
       <a
         href="#learner-main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:border focus:border-cyan-400 focus:bg-[#09112B] focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:border focus:border-cyan-400 focus:bg-[#0B122B] focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
       >
         {lang === 'bn' ? 'মূল বিষয়বস্তুতে যান' : 'Skip to main content'}
       </a>
-      <div className="flex min-h-screen">
-        {/* Desktop Collapsible Sticky Sidebar */}
+      <div className="relative z-10 flex min-h-screen">
+        {/* Desktop Collapsible Sticky Frosted Glass Sidebar */}
         <aside
-          className={`hidden shrink-0 flex-col border-r border-cyan-400/15 bg-[#070D24]/95 transition-[width] duration-200 lg:sticky lg:top-0 lg:flex lg:h-screen ${
+          className={`hidden shrink-0 flex-col border-r border-cyan-400/18 bg-[#0B122B]/78 backdrop-blur-xl transition-[width] duration-200 lg:sticky lg:top-0 lg:flex lg:h-screen ${
             sidebarCollapsed ? 'w-[76px]' : 'w-64'
           }`}
         >
           <div
-            className={`flex h-16 items-center border-b border-slate-800/80 ${
+            className={`flex h-16 items-center border-b border-cyan-400/15 ${
               sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
             }`}
           >
@@ -577,7 +629,7 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
             >
               <span
                 aria-hidden="true"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#00D9FF] via-[#3B82F6] to-[#8B5CF6] text-xs font-extrabold text-white shadow-[0_0_16px_rgba(0,217,255,0.35)]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#06B6D4] via-[#6366F1] to-[#A855F7] text-xs font-extrabold text-white shadow-[0_0_18px_rgba(6,182,212,0.4)]"
               >
                 LV
               </span>
@@ -597,7 +649,7 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
           </div>
 
           {sidebarCollapsed && (
-            <div className="flex justify-center border-b border-slate-800/80 py-2">
+            <div className="flex justify-center border-b border-cyan-400/15 py-2">
               <button
                 type="button"
                 onClick={() => toggleSidebarCollapsed(false)}
@@ -619,8 +671,8 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
               className="fixed inset-0 bg-[#020512]/75 backdrop-blur-sm"
               onClick={() => setMobileDrawerOpen(false)}
             />
-            <div className="relative z-10 flex w-72 max-w-[84vw] flex-col border-r border-cyan-400/20 bg-[#070D24] shadow-2xl">
-              <div className="flex h-14 items-center justify-between border-b border-slate-800/80 px-4">
+            <div className="relative z-10 flex w-72 max-w-[84vw] flex-col border-r border-cyan-400/22 bg-[#0B122B] shadow-2xl">
+              <div className="flex h-14 items-center justify-between border-b border-cyan-400/15 px-4">
                 <NavLink
                   to="/app"
                   onClick={() => setMobileDrawerOpen(false)}
@@ -628,7 +680,7 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
                 >
                   <span
                     aria-hidden="true"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#00D9FF] via-[#3B82F6] to-[#8B5CF6] text-xs font-extrabold text-white"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-[#06B6D4] via-[#6366F1] to-[#A855F7] text-xs font-extrabold text-white"
                   >
                     LV
                   </span>
@@ -650,14 +702,14 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
 
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          {/* Top Navigation Bar (Compact 56px on mobile to honor <= 15% sticky height) */}
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-cyan-400/15 bg-[#060B22]/90 px-4 backdrop-blur-xl sm:px-6 lg:h-16 lg:px-8">
+          {/* Top Navigation Bar (Frosted Glass Cosmic Bar) */}
+          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-cyan-400/18 bg-[#050814]/84 px-4 backdrop-blur-xl sm:px-6 lg:h-16 lg:px-8">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
                 onClick={() => setMobileDrawerOpen(true)}
                 aria-label={lang === 'bn' ? 'নেভিগেশন মেনু খুলুন' : 'Open navigation menu'}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-[#0B122C] text-slate-200 hover:border-cyan-400/40 lg:hidden cursor-pointer"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cyan-400/20 bg-[#0B122B] text-slate-200 hover:border-cyan-400/50 lg:hidden cursor-pointer"
               >
                 <Menu className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -775,8 +827,24 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
             </div>
 
             {/* Right Utility Controls */}
-            <div ref={topActionsRef} className="relative flex items-center gap-2 shrink-0">
+            <div ref={topActionsRef} className="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
               <PWAInstallButton />
+              <button
+                type="button"
+                onClick={toggleLiteMode}
+                aria-pressed={liteMode}
+                aria-label={liteMode ? 'Disable Lite Mode' : 'Enable Lite Mode'}
+                title={liteMode ? 'Lite Mode: On' : 'Lite Mode'}
+                className={`hidden sm:inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  liteMode
+                    ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                    : 'border-cyan-400/20 bg-[#0B122B] text-slate-300 hover:border-cyan-400/45 hover:text-white'
+                }`}
+              >
+                <Gauge className="h-3.5 w-3.5 text-[#06B6D4]" aria-hidden="true" />
+                <span>{liteMode ? 'Lite' : '3D'}</span>
+              </button>
+              <SoundFxHeaderToggle lang={lang} />
               <LanguageToggle compact />
 
               {/* Real Notification Center */}
@@ -1036,7 +1104,7 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
       {/* Mobile Bottom Navigation Bar (compact 56px + safe-area inset, 5 core touch targets >= 44px) */}
       <nav
         aria-label="Mobile learner navigation"
-        className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-cyan-400/15 bg-[#070D24]/95 backdrop-blur-md lg:hidden"
+        className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-cyan-400/18 bg-[#050814]/92 backdrop-blur-xl lg:hidden"
       >
         <div className="grid h-14 grid-cols-5">
           {mobileBottomItems.map((item) => {
@@ -1050,7 +1118,7 @@ export function LearnerShell({ title, subtitle, children }: LearnerShellProps) {
                 onFocus={() => prefetchRouteChunk(item.to)}
                 className={({ isActive }) =>
                   `flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
-                    isActive ? 'text-[#00D9FF]' : 'text-slate-400 hover:text-slate-200'
+                    isActive ? 'text-[#06B6D4]' : 'text-slate-400 hover:text-slate-200'
                   }`
                 }
               >

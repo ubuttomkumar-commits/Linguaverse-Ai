@@ -11,8 +11,12 @@ export const ADMIN_PORTAL_ROLES = [
   'super_admin',
   'admin',
   'content_manager',
+  'learning_manager',
   'ai_ops',
   'moderator',
+  'support_agent',
+  'finance_manager',
+  'compliance_auditor',
 ] as const;
 
 export type AdminPortalRole = (typeof ADMIN_PORTAL_ROLES)[number];

@@ -2,6 +2,78 @@
 
 All notable changes verified in the workspace and live deployments are documented here.
 
+## [Ultimate Global Edition — Immersion Reader, Zero-to-Fluency Studio, Streak Freeze & Peer Correction] - 2026-11-29
+
+### Added & Verified (Zero Regression)
+- **LingQ-Style Interactive Immersion Reader (`/app/reader`, `src/domain/immersionReaderEngine.ts`, `src/pages/learner/ImmersionReaderPage.tsx`)**: Added CEFR-graded passages (`Pre-A1`–`B2`) with 0.75x/1.0x audio playback, click-any-word bilingual inspector (`EN + বাংলা + IPA + Bangla sound guide`), one-click save to the real spaced-repetition Vocabulary Bank (`/api/v1/vocabulary`), and real known-word & passage comprehension tracking (4 new unit tests).
+- **Zero-to-Fluency Absolute Beginner Studio (`/app/beginner`, `src/domain/zeroToFluencyEngine.ts`, `src/components/beginner/TprVisualScene.tsx`, `src/pages/learner/ZeroToFluencyPage.tsx`)**: Built Visual-First TPR SVG action cards, interactive conversational Sentence Frames (*"Can I have..."*, *"I would like to..."*, *"Could you help me..."*), Listen-and-Tap Shadowing drills (`0.7x`/`1.0x`), and live Bilingual Scaffolding Fade (`Full Bangla` → `Pronunciation` → `English Only`) (3 new unit tests).
+- **Duolingo-Style Streak Freeze Protection & Safe Peer Correction (`src/domain/learningGameEngine.ts`, `GamesArcadePage.tsx`, `CommunityPage.tsx`)**: Added server-auditable `evaluateStreakProtection` (1 earned freeze per 3 verified active days, capped at 2) and structured gentle `"Peer Fix"` correction composer inside moderated Community replies (1 new unit test).
+- **Full Verification**: `tsc --noEmit` (`0` errors) · `npm test`: **261 / 261 PASS** (`13` suites) · `npm run verify:db`: **PASS** (`70` tables, `7` migrations) · `npm run build:all`: **PASS** (`dist/` `1.26s`, `dist-admin/` `1.10s`) · `npm run verify:smoke`: **6 / 6 PASS** · `bun audit`: **0 vulnerabilities (219 packages)** · Bundle secret scan: **`CLEAN_ZERO_SECRETS`** · Playwright Chromium desktop (`1440×900`) & mobile (`390×844`) visual verification PASS (`0px` overflow, `0` app console errors).
+
+---
+
+## [PRD v9.0 A-to-Z Completion — Turnstile Bot Protection, PWA Offline Sync Queue & Full 33-Part Audit] - 2026-11-29
+
+### Added & Upgraded (Zero Regression)
+- **Cloudflare Turnstile Server-Side Bot Protection (`worker/services/turnstile.ts`, `worker/index.ts`, `src/domain/turnstilePolicy.test.ts`)**: Added fail-closed `siteverify` verification on `POST /api/v1/auth/register` (`403 TURNSTILE_FAILED` when `TURNSTILE_SECRET_KEY` is configured and token is missing/invalid; clean `enforced: false` bypass when unconfigured) with 3 deterministic unit tests.
+- **PWA Safe Offline Sync Queue & Bilingual Honesty Banner (`src/domain/offlineSyncQueue.ts`, `src/domain/offlineSyncQueue.test.ts`, `src/components/common/OfflineIndicator.tsx`)**: Implemented pure idempotency-key deduplicated offline queue with `409` conflict resolution, bounded retries (`5` attempts), user-scoped `localStorage`, and full purge on logout, plus explicit EN/বাংলা offline messaging.
+- **Canonical PRD v9.0 Documentation Parity (`docs/COMPETITOR_BENCHMARK.md`, `docs/PRD_IMPLEMENTATION_TRACKER.md`, `docs/FINAL_DELIVERY_REPORT.md`)**: Upgraded competitor benchmark to cover all 13 PRD v9.0 Part 2.2 criteria across all 7 reference platforms and mapped all 33 PRD v9.0 parts (`V9-P01`–`V9-P33`) using all 13 Part 30 columns.
+
+### Verified
+- `npm run lint` (`tsc --noEmit`): **0 errors** · `npm run verify:db`: **PASS** (`70` tables, `7` migrations, `100%` parity, non-destructive rollbacks) · `npm test`: **253 / 253 PASS** (`13` suites) · `npm run build:all`: **PASS** (`dist/` `1.35s` + `dist-admin/` `1.01s`) · `npm run verify:smoke`: **6 / 6 PASS** · `bun audit`: **0 vulnerabilities (219 packages)** · Bundle secret scan: **`CLEAN_ZERO_SECRETS`**.
+- Remote GitHub push and Cloudflare v9.0 rollout remain honestly `BLOCKED` pending owner credentials (`hasGit: false`, `GITHUB_TOKEN`, `CLOUDFLARE_API_TOKEN`, `RESEND_API_KEY`, `GEMINI_API_KEY`, `ADMIN_BOOTSTRAP_SECRET`).
+
+---
+
+## [PRD v9.0 Final Master Execution — Neural Command Admin Center, Weekly Quests & 7-Platform Benchmark] - 2026-11-28
+
+### Added & Upgraded (Zero Regression)
+- **Premium 18-Section Separate Admin Control Center (`AdminControlCenterPage.tsx`, `AdminOverviewTab.tsx`, `AdminNeuralMemoryCanvas.tsx`, `AdminLearningAnalyticsTab.tsx`, `AdminWorldManagementTab.tsx`, `AdminRbacMatrixTab.tsx`, `src/domain/adminAnalyticsEngine.ts`)**:
+  - Upgraded the Separate Admin Portal (`admin.html` → `dist-admin/`) into a categorized `256px` dark obsidian glass desktop sidebar + mobile slide-over drawer covering all 18 operational sections cleanly.
+  - Added the interactive controlled-3D **Neural System Memory Topology** canvas (`prefers-reduced-motion` compliant, clickable/keyboard-focusable real-DB memory nodes with glowing synaptic links and direct section jump).
+  - Added dedicated **Learning Analytics** (real-data bar visualizations + honest empty states), **Learning World Management** (8-realm governance & 3D/2D accessibility policy), and **Role & Permission Management** (complete 10-Role × 12-Permission interactive matrix) tabs.
+- **Server-Verified Weekly Quests (`src/domain/learningGameEngine.ts`, `server/prd90Store.ts`, `worker/routes/prd90Routes.ts`, `src/pages/learner/GamesArcadePage.tsx`)**: Added 7-day server-computed Weekly Quests alongside Daily Quests with an accessible Daily/Weekly segmented switch and `tabular-nums` progress bars.
+- **7-Platform Competitor Benchmark (`docs/COMPETITOR_BENCHMARK.md`)**: Expanded benchmark to cover all 7 explicitly named platforms (**Duolingo, Busuu, Babbel, ELSA Speak, Memrise, HelloTalk, LingQ**) with verifiable public comparisons and LINGUAVERSE AI differentiation.
+
+### Verified
+- `npm run verify:db`: **PASS** (`70` tables, `7` migrations, `100%` parity, non-destructive rollbacks) · `npm test`: **248 / 248 PASS** (`13` suites) · `npm run build:all`: **PASS** (`dist/` + `dist-admin/`) · `bun audit`: **0 vulnerabilities (219 packages)** · Bundle secret scan: **0 leaked secrets**.
+- Headless Chromium visual & responsive E2E (`1440×900` & `390×844`): Verified Admin Neural Memory Topology, Learning Analytics, Learning World Management, unclipped 12-column RBAC Matrix, mobile slide-over drawer, and Learner Games Weekly Quests (`0px` overflow, `0` app console errors; FCP `48 ms`, `/api/health` `5 ms`).
+- Live remote Cloudflare probe verified prior v6.1 production endpoints returning `HTTP 200` (`aiConfigured: false`, `emailConfigured: false`); v9.0 remote push & deploy await owner `GITHUB_TOKEN`, `CLOUDFLARE_API_TOKEN`, `RESEND_API_KEY`, `GEMINI_API_KEY`, and `ADMIN_BOOTSTRAP_SECRET`.
+
+---
+
+## [PRD v9.0 Seamless Upgrade — Learning Games, 3D Universe, Content Pipeline & 10-Role RBAC] - 2026-11-28
+
+### Added & Upgraded (Zero Regression on PRD v6.1)
+- **Strictly Additive D1 Migration `0007` (`migrations/0007_prd90_games_world_content_pipeline.sql`, `db/rollbacks/ROLLBACK_0007_*`, `schema.sql`, `scripts/verify-d1-migrations.mjs`)**: Added 7 new tables (`learning_games`, `game_sessions`, `world_realm_progress`, `content_sources`, `content_pipeline_items`, `content_pipeline_revisions`, `user_extended_roles`) bringing total schema parity to **70 tables** across **7 forward migrations** with zero existing tables altered or dropped.
+- **Server-Validated Learning Games Engine (`/app/games`, `src/domain/learningGameEngine.ts`, `src/pages/learner/GamesArcadePage.tsx`, `server/prd90Routes.ts`, `worker/routes/prd90Routes.ts`)**: Added 8 built-in skill-mapped games across all 7 categories (`vocabulary`, `grammar`, `listening`, `reading`, `writing`, `speaking`, `mixed`), answer-key stripping on public views, server-authoritative grading ignoring spoofed client XP, anti-cheat speed checks, single-completion `409` replay lock, and server-verified Daily Quests.
+- **Hybrid 3D Learning Universe (`/app/world`, `src/domain/learningWorldEngine.ts`, `src/components/world/LearningWorld3DCanvas.tsx`, `src/pages/learner/LearningWorldPage.tsx`)**: Built a lazy-loaded Three.js 8-realm floating archipelago (`Word Island`, `Grammar Kingdom`, `Listening Forest`, `Sentence City`, `Speaking Mountain`, `Conversation Universe`, `Story Valley`, `Knowledge Castle`) with composite multi-part island architecture, `RoomEnvironment` PBR lighting, software-WebGL fence-synced on-demand rendering, collapsible bottom dock, and automatic/manual **2D / 2.5D Accessible Map** fallback.
+- **Automatic Learning Content Intelligence Pipeline (`src/domain/contentPipelineEngine.ts`, `src/components/admin/AdminContentPipelineTab.tsx`, `worker/routes/prd90Routes.ts`, `worker/index.ts`)**: Implemented SSRF-safe approved content source registry (blocks non-HTTPS, localhost, private IPs, and `169.254.169.254`), mandatory license & attribution provenance, duplicate fingerprinting, unsafe markup screening, human approval gate, scheduled Cloudflare Cron publishing (`publishDueScheduledPipelineItems`), revision history, and rollback.
+- **Expanded 10-Role RBAC & Admin Tabs (`src/domain/adminGovernanceEngine.ts`, `AdminGamesTab.tsx`, `AdminContentPipelineTab.tsx`, `AdminControlCenterPage.tsx`)**: Added `learning_manager`, `support_agent`, `finance_manager`, and `compliance_auditor` with least-privilege permissions across both `/admin` and the Separate Admin App (`dist-admin/`).
+- **Canonical PRD v9.0 Docs**: Added `docs/PRD.md`, `docs/COMPETITOR_BENCHMARK.md`, and `audit/PRODUCTION-READINESS.md`.
+
+---
+
+## [Critical Authentication & Registration System Repair] - 2026-11-28
+
+### Root Cause Diagnosed
+- **Duplicate `POST /api/v1/auth/register` Collision in Deployed `cloudflare-d1` Mode (`src/context/AuthContext.tsx`, `src/services/authApi.ts`, `src/services/storage/d1ApiRepository.ts`)**: `AuthContext.register()` unconditionally invoked `syncServerRegister()` (which sent `POST /api/v1/auth/register` to `VITE_API_BASE_URL` and discarded the `201 Created` response) and then immediately invoked `repository.register()`, which in `cloudflare-d1` mode sent a second `POST /api/v1/auth/register` for the exact same email to the same Cloudflare Worker & D1 database — causing every genuinely new Gmail address to collide against its own first request and fail with `HTTP 409: "An account with this email already exists."`.
+- **Same Double-Submit Bug on `login()` & `logout()`**: `AuthContext.login()` and `AuthContext.logout()` likewise called both `syncServerLogin`/`syncServerLogout` and `CloudflareD1Repository.login`/`logout`, creating 2× D1 sessions, 2× PBKDF2 hashing CPU, 2× rate-limit usage, and 2× lockout strikes per wrong password.
+
+### Fixed & Hardened
+- **Single-Request Auth Orchestrator (`src/services/authOrchestrator.ts`, `src/context/AuthContext.tsx`)**: Added pure decoupled `orchestrateRegister`, `orchestrateLogin`, and `orchestrateLogout` gating `syncServer*` strictly to `repository.mode === 'local'` so `cloudflare-d1` mode fires **exactly one** authoritative HTTP request per auth action.
+- **Worker Concurrency, Validation & `rememberMe` TTL (`worker/index.ts`, `worker/routes/parts06To12Routes.ts`)**: Added `isValidEmailAddress` & `evaluatePasswordStrength` server-side checks on registration and password reset, wrapped `DB.batch(...)` in atomic SQLite `UNIQUE constraint` error handling (`409 EMAIL_EXISTS` instead of `500` on concurrent duplicate registrations), added `rememberMe` TTL support (`24h` vs `30d`), and returned structured error codes (`EMAIL_EXISTS`, `INVALID_EMAIL`, `WEAK_PASSWORD`, `INVALID_CREDENTIALS`, `RATE_LIMITED` + `Retry-After`).
+- **Repository, API Timeout & Express Parity (`src/services/storage/d1ApiRepository.ts`, `src/services/authApi.ts`, `src/services/storage/localRepository.ts`, `server/authStore.ts`, `server.ts`)**: Propagated HTTP `status`, `code`, and `retryAfterSeconds` on API errors, added 12s `AbortController` timeouts and clean network failure messages on `authApi.ts`, propagated `400`/`409`/`429` in `syncServerRegister` (local mode), added atomic temp-file writes and configurable `LINGUAVERSE_AUTH_STORE_PATH` in `server/authStore.ts`, and forwarded structured error codes in `server.ts`.
+- **Responsive Recovery UX (`src/pages/AuthPage.tsx`, `src/pages/ForgotPasswordPage.tsx`, `src/pages/VerifyEmailPage.tsx`)**: Added direct **"Sign in instead"** (`/login?email=...`) and **"Reset password"** (`/forgot-password?email=...`) recovery buttons inside the duplicate-email error banner with automatic `?email=` query prefill, mode-switch error cleanup, and an honest unconfigured-email-provider status notice on `/verify-email` when `RESEND_API_KEY` is absent in production (never leaking OTPs).
+
+### Verified
+- `npm run lint` (`tsc --noEmit`): **0 errors** · `npm test`: **214 / 214 PASS** (13 suites, including new 20-scenario `worker/authSystem.test.ts` covering root-cause single-request regression, concurrent duplicate race handling, restart persistence, RBAC, and rate limiting)
+- `npm run verify:db`: **PASS** (`6` migrations, `63` tables, `100%` parity) · `npm run build:all`: **PASS** (`dist/` + `dist-admin/`) · Bundle secret scan: **clean** · Wrangler staging & production dry-runs: **PASS** · `scripts/smoke-test-deployment.mjs`: **6 / 6 PASS**
+- Headless Chromium live E2E (`http://localhost:3000`, `1440×900` & `390×844`): brand-new uppercase/whitespace Gmail `201` -> `/verify-email` OTP flow, genuine duplicate `409` -> inline recovery links (`2` buttons, `0px` mobile overflow) -> `/login?email=...` prefill verified.
+- **Deployment Status**: Fixes verified locally; GitHub push and Cloudflare Worker/Pages redeploy await refreshed `GITHUB_TOKEN` and `CLOUDFLARE_API_TOKEN` credentials in the runtime environment.
+
+---
+
 ## [Live Production & Staging Release — SW Registration & Prod Minification Fix] - 2026-11-28
 
 ### Fixed During Live Staging Verification

@@ -3,9 +3,13 @@ import type { WorkerAdminRole, WorkerAuthUser, WorkerEnv } from '../types';
 import {
   generateRandomId,
   generateSaltHex,
+  generateSixDigitOtp,
   hashPasswordPbkdf2,
+  hashScopedOtp,
   sha256Hex,
+  timingSafeHexEqual,
 } from '../services/crypto';
+import { sendWorkerPasswordResetOtpEmail } from '../services/email';
 import {
   callWorkerGeminiJson,
   callWorkerGeminiTranscribe,
@@ -21,6 +25,14 @@ import {
   normalizePart11SessionEvaluation,
 } from '../../src/domain/transferLabUniverseEngine';
 import { normalizePressureLevel } from '../../src/domain/pressureLadder';
+import {
+  evaluatePasswordStrength,
+  isValidEmailAddress,
+} from '../../src/domain/authSecurityEngine';
+import {
+  decodeBase64PrefixBytes,
+  verifyAudioMagicBytes,
+} from '../../src/domain/redTeamSecurityEngine';
 import type {
   ExplanationLanguage,
   SelfEstimatedLevel,
@@ -82,6 +94,11 @@ export interface WorkerRouteDeps {
 }
 
 const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
+const PASSWORD_RESET_OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
+const PASSWORD_RESET_OTP_COOLDOWN_MS = 60 * 1000; // 60 seconds
+const PASSWORD_RESET_OTP_MAX_ATTEMPTS = 5;
+const PASSWORD_RESET_OTP_MAX_SENDS_PER_HOUR = 5;
+const PASSWORD_RESET_OTP_HOURLY_WINDOW_MS = 60 * 60 * 1000;
 const VALID_CORRECTION_STYLES = new Set(['gentle', 'detailed', 'conversation_first']);
 const VALID_REPLAY_STATUSES = new Set(['unreviewed', 'in_review', 'reviewed']);
 const VALID_REPLAY_SOURCES = new Set(['speaking_studio', 'transfer_lab']);
@@ -145,14 +162,14 @@ export function registerParts06To12Routes(app: WorkerApp, deps: WorkerRouteDeps)
 
     const body = (await c.req.json().catch(() => ({}))) as { email?: string };
     const email = (body.email || '').trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return c.json({ error: 'Please enter a valid email address.' }, 400);
+    if (!isValidEmailAddress(email)) {
+      return c.json({ error: 'Please enter a valid email address.', code: 'INVALID_EMAIL' }, 400);
     }
 
     const emailConfigured = Boolean(
       c.env.RESEND_API_KEY?.trim() || c.env.EMAIL_PROVIDER_API_KEY?.trim()
     );
-    const isProd = c.env.APP_ENV === 'production';
+    const isProdOrStaging = c.env.APP_ENV === 'production' || c.env.APP_ENV === 'staging';
 
     const userRow = await c.env.DB.prepare(
       `SELECT id, email, account_status FROM users WHERE email = ? LIMIT 1`
@@ -176,7 +193,7 @@ export function registerParts06To12Routes(app: WorkerApp, deps: WorkerRouteDeps)
         .bind(generateRandomId('prt'), userRow.id, userRow.email, tokenHash, expiresAt, nowIso)
         .run();
 
-      if (!emailConfigured && !isProd) {
+      if (!emailConfigured && !isProdOrStaging) {
         devPreviewToken = rawToken;
         devPreviewResetUrl = `/reset-password?token=${encodeURIComponent(rawToken)}`;
       }
@@ -190,6 +207,427 @@ export function registerParts06To12Routes(app: WorkerApp, deps: WorkerRouteDeps)
       cooldownSeconds: 60,
       deliveryMode: emailConfigured ? 'email_provider' : 'local_dev_preview',
       ...(devPreviewToken ? { devPreviewToken, devPreviewResetUrl } : {}),
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // Dedicated Forgot Password 6-Digit OTP Flow (Purpose-Scoped & Single-Use)
+  // --------------------------------------------------------------------------
+  const fallbackResetOtpAttempts = new Map<string, number>();
+
+  async function getResetOtpAttempts(env: WorkerEnv, tokenId: string): Promise<number> {
+    const kv = env.LINGUAVERSE_KV ?? env.RATE_LIMIT_KV;
+    if (kv) {
+      const val = await kv.get(`pw_otp_att:${tokenId}`);
+      return Number(val || '0');
+    }
+    return fallbackResetOtpAttempts.get(tokenId) ?? 0;
+  }
+
+  async function incrementResetOtpAttempts(env: WorkerEnv, tokenId: string): Promise<number> {
+    const next = (await getResetOtpAttempts(env, tokenId)) + 1;
+    const kv = env.LINGUAVERSE_KV ?? env.RATE_LIMIT_KV;
+    if (kv) {
+      await kv.put(`pw_otp_att:${tokenId}`, String(next), { expirationTtl: 600 });
+    } else {
+      fallbackResetOtpAttempts.set(tokenId, next);
+    }
+    return next;
+  }
+
+  app.post('/api/v1/auth/forgot-password/otp', async (c) => {
+    if (!(await checkRateLimit(c, 'auth_forgot_otp_ip', 8))) {
+      c.header('Retry-After', '60');
+      return c.json(
+        {
+          error: 'Too many password recovery requests. Please wait a minute and try again.',
+          code: 'RATE_LIMITED',
+          retryAfterSeconds: 60,
+        },
+        429
+      );
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as { email?: string };
+    const email = (body.email || '').trim().toLowerCase();
+    if (!isValidEmailAddress(email)) {
+      return c.json({ error: 'Please enter a valid email address.', code: 'INVALID_EMAIL' }, 400);
+    }
+
+    const kv = c.env.LINGUAVERSE_KV ?? c.env.RATE_LIMIT_KV;
+    const emailDigest = await sha256Hex(email);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    // 60-second per-email resend cooldown (applied regardless of account existence to prevent enumeration)
+    if (kv) {
+      const cdIso = await kv.get(`pw_otp_cd:${emailDigest}`);
+      if (cdIso && nowMs < Date.parse(cdIso)) {
+        const waitSec = Math.max(1, Math.ceil((Date.parse(cdIso) - nowMs) / 1000));
+        c.header('Retry-After', String(waitSec));
+        return c.json(
+          {
+            error: `Please wait ${waitSec} seconds before requesting another password recovery code.`,
+            code: 'OTP_COOLDOWN',
+            retryAfterSeconds: waitSec,
+          },
+          429
+        );
+      }
+    }
+
+    // Hourly 5-OTP cap per email (counted across password_reset_tokens for protp_ records + KV bucket)
+    const cutoffIso = new Date(nowMs - PASSWORD_RESET_OTP_HOURLY_WINDOW_MS).toISOString();
+    const recentRows = await c.env.DB.prepare(
+      `SELECT created_at
+       FROM password_reset_tokens
+       WHERE email = ? AND id LIKE 'protp_%' AND created_at > ?
+       ORDER BY created_at ASC`
+    )
+      .bind(email, cutoffIso)
+      .all<{ created_at: string }>();
+
+    if (recentRows.results.length >= PASSWORD_RESET_OTP_MAX_SENDS_PER_HOUR) {
+      const oldest = recentRows.results[recentRows.results.length - PASSWORD_RESET_OTP_MAX_SENDS_PER_HOUR];
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((Date.parse(oldest.created_at) + PASSWORD_RESET_OTP_HOURLY_WINDOW_MS - nowMs) / 1000)
+      );
+      c.header('Retry-After', String(retryAfterSeconds));
+      return c.json(
+        {
+          error: `Maximum 5 password recovery codes per hour reached for this email. Please try again later.`,
+          code: 'OTP_HOURLY_LIMIT',
+          retryAfterSeconds,
+        },
+        429
+      );
+    }
+
+    const resendAvailableAt = new Date(nowMs + PASSWORD_RESET_OTP_COOLDOWN_MS).toISOString();
+    const expiresAt = new Date(nowMs + PASSWORD_RESET_OTP_EXPIRY_MS).toISOString();
+    if (kv) {
+      await kv.put(`pw_otp_cd:${emailDigest}`, resendAvailableAt, { expirationTtl: 65 });
+    }
+
+    const emailConfigured = Boolean(
+      c.env.RESEND_API_KEY?.trim() || c.env.EMAIL_PROVIDER_API_KEY?.trim()
+    );
+    const isProdOrStaging = c.env.APP_ENV === 'production' || c.env.APP_ENV === 'staging';
+
+    const userRow = await c.env.DB.prepare(
+      `SELECT id, name, email, account_status FROM users WHERE email = ? LIMIT 1`
+    )
+      .bind(email)
+      .first<{ id: string; name: string; email: string; account_status: string }>();
+
+    let deliveryStatus: 'sent' | 'provider_not_configured' | 'delivery_failed' = emailConfigured
+      ? 'sent'
+      : 'provider_not_configured';
+    let delivered = emailConfigured;
+    let provider: 'resend' | 'brevo' | 'none' = c.env.RESEND_API_KEY?.trim()
+      ? 'resend'
+      : c.env.EMAIL_PROVIDER_API_KEY?.trim()
+        ? 'brevo'
+        : 'none';
+    let devPreviewOtp: string | undefined;
+
+    if (userRow && userRow.account_status !== 'suspended') {
+      const otpCode = generateSixDigitOtp();
+      const otpHash = await hashScopedOtp(userRow.email, otpCode, 'password_reset');
+      const tokenId = generateRandomId('protp');
+
+      // Invalidate ALL prior unconsumed reset OTPs for this account before issuing a new one
+      await c.env.DB.batch([
+        c.env.DB.prepare(
+          `UPDATE password_reset_tokens
+           SET used_at = ?
+           WHERE user_id = ? AND id LIKE 'protp_%' AND used_at IS NULL`
+        ).bind(nowIso, userRow.id),
+        c.env.DB.prepare(
+          `INSERT INTO password_reset_tokens (id, user_id, email, token_hash, expires_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        ).bind(tokenId, userRow.id, userRow.email, otpHash, expiresAt, nowIso),
+      ]);
+
+      const emailRes = await sendWorkerPasswordResetOtpEmail(c.env, {
+        toEmail: userRow.email,
+        recipientName: userRow.name,
+        otpCode,
+      });
+      deliveryStatus = emailRes.status;
+      delivered = emailRes.delivered;
+      provider = emailRes.provider;
+
+      if (!isProdOrStaging && emailRes.status === 'provider_not_configured') {
+        devPreviewOtp = otpCode;
+      }
+    }
+
+    return c.json({
+      ok: true,
+      message:
+        deliveryStatus === 'delivery_failed'
+          ? 'Unable to deliver the recovery email right now. Please try again shortly.'
+          : 'If an active account exists for this email address, a 6-digit password recovery code has been sent.',
+      maskedEmail: maskEmail(email),
+      expiresAt,
+      resendAvailableAt,
+      cooldownSeconds: 60,
+      deliveryMode: delivered ? 'email_provider' : 'local_dev_preview',
+      delivered,
+      deliveryStatus,
+      provider,
+      ...(devPreviewOtp ? { devPreviewOtp } : {}),
+    });
+  });
+
+  app.post('/api/v1/auth/forgot-password/verify-otp', async (c) => {
+    if (!(await checkRateLimit(c, 'auth_forgot_verify_otp', 12))) {
+      c.header('Retry-After', '60');
+      return c.json(
+        {
+          error: 'Too many OTP verification attempts. Please wait a minute.',
+          code: 'RATE_LIMITED',
+          retryAfterSeconds: 60,
+        },
+        429
+      );
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as { email?: string; code?: string };
+    const email = (body.email || '').trim().toLowerCase();
+    const code = (body.code || '').replace(/\D/g, '').slice(0, 6);
+
+    if (!isValidEmailAddress(email)) {
+      return c.json({ error: 'Please enter a valid email address.', code: 'INVALID_EMAIL' }, 400);
+    }
+    if (code.length !== 6) {
+      return c.json(
+        { error: 'Please enter the 6-digit password recovery code.', code: 'INVALID_FORMAT' },
+        400
+      );
+    }
+
+    const row = await c.env.DB.prepare(
+      `SELECT id, user_id, email, token_hash, expires_at, used_at
+       FROM password_reset_tokens
+       WHERE email = ? AND id LIKE 'protp_%'
+       ORDER BY created_at DESC LIMIT 1`
+    )
+      .bind(email)
+      .first<{
+        id: string;
+        user_id: string;
+        email: string;
+        token_hash: string;
+        expires_at: string;
+        used_at: string | null;
+      }>();
+
+    if (!row || row.used_at) {
+      return c.json(
+        {
+          error: 'Invalid or expired recovery code. Please request a new code.',
+          code: 'OTP_INVALID',
+        },
+        400
+      );
+    }
+    if (Date.now() > Date.parse(row.expires_at)) {
+      return c.json(
+        {
+          error: 'This recovery code has expired (5-minute limit). Please request a new code.',
+          code: 'OTP_EXPIRED',
+        },
+        400
+      );
+    }
+
+    const currentAttempts = await getResetOtpAttempts(c.env, row.id);
+    if (currentAttempts >= PASSWORD_RESET_OTP_MAX_ATTEMPTS) {
+      return c.json(
+        {
+          error: 'Maximum 5 verification attempts reached. Please request a new recovery code.',
+          code: 'OTP_MAX_ATTEMPTS',
+        },
+        429
+      );
+    }
+
+    const submittedHash = await hashScopedOtp(row.email, code, 'password_reset');
+    if (!timingSafeHexEqual(submittedHash, row.token_hash)) {
+      const nextAttempts = await incrementResetOtpAttempts(c.env, row.id);
+      const remaining = Math.max(0, PASSWORD_RESET_OTP_MAX_ATTEMPTS - nextAttempts);
+      return c.json(
+        {
+          error:
+            remaining > 0
+              ? `Incorrect recovery code. ${remaining} attempt(s) remaining.`
+              : 'Incorrect recovery code. Maximum 5 attempts reached — please request a new code.',
+          code: remaining > 0 ? 'OTP_INVALID' : 'OTP_MAX_ATTEMPTS',
+          remainingAttempts: remaining,
+        },
+        400
+      );
+    }
+
+    return c.json({
+      ok: true,
+      verified: true,
+      maskedEmail: maskEmail(row.email),
+      expiresAt: row.expires_at,
+    });
+  });
+
+  app.post('/api/v1/auth/forgot-password/reset', async (c) => {
+    if (!(await checkRateLimit(c, 'auth_forgot_reset_otp', 8))) {
+      c.header('Retry-After', '60');
+      return c.json(
+        {
+          error: 'Too many password reset attempts. Please wait a minute.',
+          code: 'RATE_LIMITED',
+          retryAfterSeconds: 60,
+        },
+        429
+      );
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      email?: string;
+      code?: string;
+      newPassword?: string;
+    };
+    const email = (body.email || '').trim().toLowerCase();
+    const code = (body.code || '').replace(/\D/g, '').slice(0, 6);
+    const newPassword = body.newPassword || '';
+
+    if (!isValidEmailAddress(email)) {
+      return c.json({ error: 'Please enter a valid email address.', code: 'INVALID_EMAIL' }, 400);
+    }
+    if (code.length !== 6) {
+      return c.json(
+        { error: 'A valid 6-digit recovery code is required.', code: 'INVALID_FORMAT' },
+        400
+      );
+    }
+    const strength = evaluatePasswordStrength(newPassword);
+    if (newPassword.length < 8 || !strength.meetsMinimum) {
+      return c.json(
+        {
+          error: 'New password must be at least 8 characters and combine letters and numbers.',
+          code: 'WEAK_PASSWORD',
+        },
+        400
+      );
+    }
+
+    const row = await c.env.DB.prepare(
+      `SELECT id, user_id, email, token_hash, expires_at, used_at
+       FROM password_reset_tokens
+       WHERE email = ? AND id LIKE 'protp_%'
+       ORDER BY created_at DESC LIMIT 1`
+    )
+      .bind(email)
+      .first<{
+        id: string;
+        user_id: string;
+        email: string;
+        token_hash: string;
+        expires_at: string;
+        used_at: string | null;
+      }>();
+
+    if (!row || row.used_at) {
+      return c.json(
+        {
+          error: 'This recovery code is invalid or has already been used.',
+          code: 'OTP_INVALID',
+        },
+        400
+      );
+    }
+    if (Date.now() > Date.parse(row.expires_at)) {
+      return c.json(
+        {
+          error: 'This recovery code has expired (5-minute limit). Please request a new code.',
+          code: 'OTP_EXPIRED',
+        },
+        400
+      );
+    }
+
+    const currentAttempts = await getResetOtpAttempts(c.env, row.id);
+    if (currentAttempts >= PASSWORD_RESET_OTP_MAX_ATTEMPTS) {
+      return c.json(
+        {
+          error: 'Maximum 5 verification attempts reached. Please request a new recovery code.',
+          code: 'OTP_MAX_ATTEMPTS',
+        },
+        429
+      );
+    }
+
+    const submittedHash = await hashScopedOtp(row.email, code, 'password_reset');
+    if (!timingSafeHexEqual(submittedHash, row.token_hash)) {
+      const nextAttempts = await incrementResetOtpAttempts(c.env, row.id);
+      const remaining = Math.max(0, PASSWORD_RESET_OTP_MAX_ATTEMPTS - nextAttempts);
+      return c.json(
+        {
+          error:
+            remaining > 0
+              ? `Incorrect recovery code. ${remaining} attempt(s) remaining.`
+              : 'Incorrect recovery code. Maximum 5 attempts reached — please request a new code.',
+          code: remaining > 0 ? 'OTP_INVALID' : 'OTP_MAX_ATTEMPTS',
+          remainingAttempts: remaining,
+        },
+        400
+      );
+    }
+
+    const activeSessions = await c.env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM sessions WHERE user_id = ? AND revoked_at IS NULL`
+    )
+      .bind(row.user_id)
+      .first<{ cnt: number }>();
+
+    const nowIso = new Date().toISOString();
+    const newSalt = generateSaltHex(16);
+    const newHash = await hashPasswordPbkdf2(newPassword, newSalt);
+
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `UPDATE users
+         SET password_salt = ?, password_hash = ?, email_verified = 1, updated_at = ?
+         WHERE id = ?`
+      ).bind(newSalt, newHash, nowIso, row.user_id),
+      c.env.DB.prepare(
+        `UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL`
+      ).bind(nowIso, row.user_id),
+      c.env.DB.prepare(
+        `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`
+      ).bind(nowIso, row.user_id),
+    ]);
+
+    await deps.clearFailedLogin(c.env, 'learner', row.email);
+    clearSessionCookie(c);
+
+    await writeAuditLog(c.env, {
+      actorUserId: row.user_id,
+      actorEmail: row.email,
+      actorRole: 'learner',
+      action: 'auth.password_reset_otp_completed',
+      resourceType: 'user_account',
+      resourceId: row.user_id,
+      summaryEn: `Password reset completed via 6-digit OTP for ${row.email}; all active sessions revoked.`,
+      summaryBn: `৬-সংখ্যার OTP-র মাধ্যমে ${row.email}-এর পাসওয়ার্ড রিসেট সম্পন্ন হয়েছে এবং সব সেশন বাতিল করা হয়েছে।`,
+    });
+
+    return c.json({
+      ok: true,
+      email: row.email,
+      revokedSessionsCount: Number(activeSessions?.cnt || 0),
+      message: 'Your password has been updated and all previous sessions were signed out.',
     });
   });
 
@@ -256,10 +694,17 @@ export function registerParts06To12Routes(app: WorkerApp, deps: WorkerRouteDeps)
     const newPassword = body.newPassword || '';
 
     if (!token) {
-      return c.json({ error: 'Password reset token is required.' }, 400);
+      return c.json({ error: 'Password reset token is required.', code: 'INVALID_TOKEN' }, 400);
     }
-    if (newPassword.length < 8) {
-      return c.json({ error: 'New password must be at least 8 characters long.' }, 400);
+    const strength = evaluatePasswordStrength(newPassword);
+    if (newPassword.length < 8 || !strength.meetsMinimum) {
+      return c.json(
+        {
+          error: 'New password must be at least 8 characters and combine letters and numbers.',
+          code: 'WEAK_PASSWORD',
+        },
+        400
+      );
     }
 
     const tokenHash = await sha256Hex(token);
@@ -978,6 +1423,20 @@ export function registerParts06To12Routes(app: WorkerApp, deps: WorkerRouteDeps)
     // ~8 MB base64 cap (~6 MB raw audio)
     if (audioBase64.length > 8 * 1024 * 1024) {
       return c.json({ error: 'Audio recording exceeds the maximum transcription size limit.' }, 413);
+    }
+    const prefixBytes = decodeBase64PrefixBytes(audioBase64, 64);
+    if (!prefixBytes) {
+      return c.json({ error: 'Invalid base64 audio payload.', code: 'INVALID_AUDIO_ENCODING' }, 400);
+    }
+    const magicCheck = verifyAudioMagicBytes(prefixBytes, rawMime);
+    if (!magicCheck.ok) {
+      return c.json(
+        {
+          error: magicCheck.error || 'Audio payload signature does not match declared MIME type.',
+          code: magicCheck.code || 'UNSUPPORTED_AUDIO_SIGNATURE',
+        },
+        415
+      );
     }
 
     try {

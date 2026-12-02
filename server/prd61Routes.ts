@@ -58,6 +58,12 @@ import type {
   MistakeMemoryItem,
 } from '../src/types/domain.ts';
 import {
+  BANGLA_BRIDGE_EXERCISES,
+  BANGLA_BRIDGE_PATTERNS,
+  validateBanglaBridgeInput,
+} from '../src/domain/banglaBridgeEngine.ts';
+import { evaluateBanglaBridgeWithGemini } from './geminiPrd61Coach.ts';
+import {
   evaluateIeltsWithGemini,
   evaluateWritingDiaryWithGemini,
   pingGeminiProviderHealth,
@@ -1242,6 +1248,37 @@ export function registerExpressPrd61Routes(app: express.Express, deps: ExpressP3
       updatedMistake: result.updated,
       flaggedMistakes: result.flaggedMistakes,
     });
+  });
+
+  // ==========================================================================
+  // 9. Bangla-to-English Learning Bridge (PRD v6.1 §31 & v9.0 §5.8)
+  // ==========================================================================
+  app.get('/api/v1/bangla-bridge/catalog', (req, res) => {
+    const user = requireSignedInUser(req, res);
+    if (!user) return;
+    res.json({
+      patterns: BANGLA_BRIDGE_PATTERNS,
+      exercises: BANGLA_BRIDGE_EXERCISES,
+    });
+  });
+
+  app.post('/api/v1/bangla-bridge/evaluate', async (req, res) => {
+    if (!verifyCsrf(req, res)) return;
+    const user = requireSignedInUser(req, res);
+    if (!user) return;
+    const retryAfter = checkPrd61RateLimit(`bangla_bridge:${user.id}`, 20, 60_000);
+    if (retryAfter) {
+      res.setHeader('Retry-After', String(retryAfter));
+      res.status(429).json({ error: 'Too many Bangla Bridge evaluations. Please wait a minute.' });
+      return;
+    }
+    const validation = validateBanglaBridgeInput(req.body);
+    if (!validation.ok || !validation.cleaned) {
+      res.status(400).json({ error: validation.error || 'Invalid Bangla Bridge input.' });
+      return;
+    }
+    const result = await evaluateBanglaBridgeWithGemini(validation.cleaned);
+    res.json({ result });
   });
 }
 

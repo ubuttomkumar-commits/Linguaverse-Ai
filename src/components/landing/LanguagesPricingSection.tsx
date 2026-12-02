@@ -158,7 +158,15 @@ const COMPARISON_ROWS = [
   },
 ];
 
-export function LanguagesPricingSection() {
+interface LanguagesPricingSectionProps {
+  selectedLangCode?: string;
+  onSelectPreviewLanguage?: (code: string) => void;
+}
+
+export function LanguagesPricingSection({
+  selectedLangCode = 'en',
+  onSelectPreviewLanguage,
+}: LanguagesPricingSectionProps = {}) {
   const { lang } = useLanguage();
   const { config, trackEvent } = useCms();
   const prefersReduced = useReducedMotion();
@@ -198,20 +206,25 @@ export function LanguagesPricingSection() {
     setUpgradeModal({ open: true, loading: false, response: res });
   };
 
+  const handleFlagPillSelect = (flagKey: string) => {
+    onSelectPreviewLanguage?.(flagKey);
+    trackEvent('language_preview_select', { language: flagKey });
+  };
+
   return (
     <RevealSection id="pricing" className="py-8 sm:py-12">
-      <div className="mx-auto max-w-[1240px] px-4 sm:px-6">
+      <div className="mx-auto max-w-[1260px] px-4 sm:px-6">
         {/* Subtle Billing Interval Switcher aligned over Pricing */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <p className="text-[12.5px] font-medium text-[#9eb4dc]">
             {lang === 'bn'
-              ? 'ইংরেজি ও বাংলা এখন লাইভ — অতিরিক্ত ভাষা রোডম্যাপে যুক্ত রয়েছে।'
-              : 'English & বাংলা are Live today — additional languages are honestly marked Coming Soon.'}
+              ? 'যেকোনো ভাষার পতাকায় ট্যাপ করলে উপরের Hero প্রিভিউ সরাসরি আপডেট হবে।'
+              : 'Tap any language flag to switch the Hero preview live — English & বাংলা are Live today.'}
           </p>
           <div
             role="group"
             aria-label="Billing interval toggle"
-            className="inline-flex items-center rounded-full border border-[#60a5fa]/30 bg-[#081236]/90 p-1 text-[12px] font-semibold"
+            className="inline-flex items-center rounded-full border border-cyan-400/25 bg-[#0B122B]/90 p-1 text-[12px] font-semibold"
           >
             <button
               type="button"
@@ -219,7 +232,7 @@ export function LanguagesPricingSection() {
               aria-pressed={billingInterval === 'monthly'}
               className={`rounded-full px-3.5 py-1 transition-colors cursor-pointer ${
                 billingInterval === 'monthly'
-                  ? 'bg-[#087BFF] text-white shadow-[0_0_14px_rgba(8,123,255,0.5)]'
+                  ? 'lv-glow-cta text-white'
                   : 'text-[#a8bde0] hover:text-white'
               }`}
             >
@@ -231,7 +244,7 @@ export function LanguagesPricingSection() {
               aria-pressed={billingInterval === 'yearly'}
               className={`rounded-full px-3.5 py-1 transition-colors cursor-pointer ${
                 billingInterval === 'yearly'
-                  ? 'bg-[#873BFF] text-white shadow-[0_0_14px_rgba(135,59,255,0.5)]'
+                  ? 'lv-glow-cta text-white'
                   : 'text-[#a8bde0] hover:text-white'
               }`}
             >
@@ -242,7 +255,7 @@ export function LanguagesPricingSection() {
 
         {/* Reference 4-Panel Bento Row: Supported Languages | Free Plan | Premium Plan | Flexible Pricing */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-[1.52fr_0.92fr_1.04fr_0.96fr]">
-          {/* PANEL 1: Supported Languages */}
+          {/* PANEL 1: Supported Languages (Interactive Flag Pills wired live to Hero HUD) */}
           <div
             id="languages"
             className="lv-glass-card flex flex-col justify-between rounded-[22px] p-5"
@@ -250,70 +263,87 @@ export function LanguagesPricingSection() {
             <div>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="grid h-7 w-7 place-items-center rounded-full bg-[#087BFF]/25 text-[#00D9FF]">
+                  <span className="grid h-7 w-7 place-items-center rounded-full bg-[#06B6D4]/20 text-[#06B6D4]">
                     <Globe className="h-4 w-4" aria-hidden="true" />
                   </span>
                   <h2 className="font-display text-[17px] font-extrabold text-white">
                     {lang === 'bn' ? 'সমর্থিত ভাষাসমূহ' : 'Supported Languages'}
                   </h2>
                 </div>
-                <span className="rounded-full border border-[#16E58B]/35 bg-[#16E58B]/12 px-2 py-0.5 text-[10px] font-bold text-[#16E58B]">
+                <span className="rounded-full border border-[#10B981]/35 bg-[#10B981]/12 px-2 py-0.5 text-[10px] font-bold text-[#10B981]">
                   {enabledLanguages.filter((l) => l.status === 'live').length} Live
                 </span>
               </div>
 
-              {/* Flag Icons Row matching reference */}
+              {/* Interactive Flag Icons Grid synced live to Hero Preview */}
               <div className="mt-5 grid grid-cols-4 gap-x-2 gap-y-4 sm:grid-cols-4">
-                {enabledLanguages.slice(0, 7).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setShowLanguageMatrix(true)}
-                    className="group flex flex-col items-center text-center cursor-pointer"
-                    title={
-                      item.status === 'live'
-                        ? `${item.name} — Live now`
-                        : `${item.name} — Coming Soon`
-                    }
-                  >
-                    <div className="relative transition-transform duration-150 group-hover:scale-110">
-                      <FlagCircleSvg flagKey={item.flagKey} />
-                      <span
-                        className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-[#05091F] ${
-                          item.status === 'live' ? 'bg-[#16E58B]' : 'bg-amber-400/90'
-                        }`}
-                      />
-                    </div>
-                    <span className="mt-1.5 text-[11.5px] font-semibold text-[#e6efff]">
-                      {item.nativeLabel}
-                    </span>
-                    <span
-                      className={`text-[9.5px] font-medium ${
-                        item.status === 'live' ? 'text-[#16E58B]' : 'text-[#90a7d0]'
+                {enabledLanguages.slice(0, 7).map((item) => {
+                  const isSelected = selectedLangCode === item.flagKey;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`lang-flag-pill-${item.flagKey}`}
+                      aria-pressed={isSelected}
+                      onClick={() => handleFlagPillSelect(item.flagKey)}
+                      className={`group flex flex-col items-center rounded-xl px-1.5 py-2 text-center transition-all cursor-pointer ${
+                        isSelected
+                          ? 'bg-cyan-500/15 ring-1 ring-cyan-400/60 shadow-[0_0_18px_rgba(6,182,212,0.22)]'
+                          : 'hover:bg-white/[0.04]'
                       }`}
+                      title={
+                        item.status === 'live'
+                          ? `${item.name} — Live now (Click to preview in Hero)`
+                          : `${item.name} — Preview phrase in Hero`
+                      }
                     >
-                      {item.status === 'live'
-                        ? lang === 'bn'
-                          ? 'লাইভ'
-                          : 'Live'
-                        : lang === 'bn'
-                          ? 'শীঘ্রই'
-                          : 'Soon'}
-                    </span>
-                  </button>
-                ))}
+                      <div className="relative transition-transform duration-150 group-hover:scale-110">
+                        <FlagCircleSvg flagKey={item.flagKey} />
+                        <span
+                          className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-[#050814] ${
+                            item.status === 'live' ? 'bg-[#10B981]' : 'bg-amber-400/90'
+                          }`}
+                        />
+                      </div>
+                      <span className="mt-1.5 text-[11.5px] font-semibold text-[#e6efff]">
+                        {item.nativeLabel}
+                      </span>
+                      <span
+                        className={`text-[9.5px] font-medium ${
+                          isSelected
+                            ? 'text-[#38BDF8]'
+                            : item.status === 'live'
+                              ? 'text-[#10B981]'
+                              : 'text-[#90a7d0]'
+                        }`}
+                      >
+                        {isSelected
+                          ? lang === 'bn'
+                            ? 'প্রিভিউ চালু'
+                            : 'Previewing'
+                          : item.status === 'live'
+                            ? lang === 'bn'
+                              ? 'লাইভ'
+                              : 'Live'
+                            : lang === 'bn'
+                              ? 'শীঘ্রই'
+                              : 'Soon'}
+                      </span>
+                    </button>
+                  );
+                })}
 
-                {/* "+ and more..." button matching reference */}
+                {/* "+ More" button matching blueprint */}
                 <button
                   type="button"
                   onClick={() => setShowLanguageMatrix((prev) => !prev)}
-                  className="group flex flex-col items-center text-center cursor-pointer"
+                  className="group flex flex-col items-center rounded-xl px-1.5 py-2 text-center hover:bg-white/[0.04] cursor-pointer"
                 >
-                  <span className="grid h-9 w-9 place-items-center rounded-full border border-[#873BFF]/55 bg-[#873BFF]/25 text-white shadow-[0_0_16px_rgba(135,59,255,0.45)] transition-transform duration-150 group-hover:scale-110">
+                  <span className="grid h-9 w-9 place-items-center rounded-full border border-[#A855F7]/55 bg-[#8B5CF6]/25 text-white shadow-[0_0_16px_rgba(168,85,247,0.45)] transition-transform duration-150 group-hover:scale-110">
                     <Plus className="h-4.5 w-4.5" aria-hidden="true" />
                   </span>
                   <span className="mt-1.5 text-[11.5px] font-semibold text-[#c4b5fd]">
-                    {lang === 'bn' ? 'আরও ভাষা...' : 'and more...'}
+                    {lang === 'bn' ? '+ আরও...' : '+ More'}
                   </span>
                   <span className="text-[9.5px] text-[#90a7d0]">
                     {showLanguageMatrix ? 'Hide' : 'Roadmap'}
@@ -322,11 +352,23 @@ export function LanguagesPricingSection() {
               </div>
             </div>
 
-            <p className="mt-4 border-t border-[#60a5fa]/15 pt-3 text-[11px] leading-relaxed text-[#95add6]">
-              {lang === 'bn'
-                ? 'সবুজ বিন্দু = বর্তমানে চালু (EN + বাংলা)। হলুদ বিন্দু = রোডম্যাপে পরিকল্পিত ভাষা (অ্যাডমিন CMS থেকে নিয়ন্ত্রিত)।'
-                : 'Green dot = Active today (English + বাংলা). Amber dot = Planned roadmap languages managed via Admin CMS.'}
-            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-cyan-400/15 pt-3 text-[11px] leading-relaxed text-[#95add6]">
+              <span>
+                {lang === 'bn'
+                  ? 'সবুজ = লাইভ (EN + বাংলা) · পতাকায় ট্যাপ করে Hero প্রিভিউ বদলান।'
+                  : 'Green = Active today (EN + বাংলা) · Tap flags to switch Hero preview.'}
+              </span>
+              <a
+                href="#home"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="font-semibold text-[#38BDF8] hover:text-white whitespace-nowrap"
+              >
+                {lang === 'bn' ? 'Hero প্রিভিউ দেখুন ↑' : 'View Hero ↑'}
+              </a>
+            </div>
           </div>
 
           {/* PANEL 2: Free Plan */}

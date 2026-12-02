@@ -5,6 +5,8 @@ import { LvIntelligenceCoreHero } from '../../components/dashboard/LvIntelligenc
 import { TodayCommandWidget } from '../../components/dashboard/TodayCommandWidget';
 import { CommunicationDnaWidget } from '../../components/dashboard/CommunicationDnaWidget';
 import { CommunicationLoopWidget } from '../../components/dashboard/CommunicationLoopWidget';
+import { Prd90EcosystemLaunchpad } from '../../components/dashboard/Prd90EcosystemLaunchpad';
+import { FreshTodayFeedWidget } from '../../components/dashboard/FreshTodayFeedWidget';
 import {
   AcademyPathWidget,
   CommunityAndAchievementsRow,
@@ -52,6 +54,7 @@ export function LearnerHomePage() {
     xpLedger,
     activitySummary,
     totalVerifiedXp,
+    updateProfile,
   } = useAuth();
 
   const [speakingHealth, setSpeakingHealth] = useState<SpeakingHealthResponse | null>(null);
@@ -252,6 +255,18 @@ export function LearnerHomePage() {
           assessedSkillCount={assessedSkillCount}
           totalSkillsCount={5}
           continueTarget={continueTarget}
+        />
+
+        {/* 1b. PRD v9.0 Ecosystem & Game Center Launchpad */}
+        <Prd90EcosystemLaunchpad lang={lang} />
+
+        {/* 1c. Live "Fresh Today" Online Content & Multi-Language Daily Drop */}
+        <FreshTodayFeedWidget
+          lang={lang}
+          initialTargetLang={profile?.targetLanguage ?? 'en'}
+          onSelectTargetLang={(code) => {
+            void updateProfile({ targetLanguage: code });
+          }}
         />
 
         {/* 2. Today's Learning Command + Personalized Next Best Move */}

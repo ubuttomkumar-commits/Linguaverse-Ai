@@ -31,19 +31,20 @@ export function PublicFooter() {
     }
     if (href.startsWith('#')) {
       e.preventDefault();
-      const id = href.replace('#', '');
-      if (id === 'home') {
+      const rawId = href.replace('#', '');
+      if (rawId === 'home') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else {
-        document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+        return;
       }
+      const target = document.getElementById(rawId);
+      target?.scrollIntoView({ behavior: 'smooth' });
     }
   };
 
   return (
     <>
-      <footer className="border-t border-[#60a5fa]/[0.16] bg-[#04081B] py-8 text-[12.5px] text-[#9eb4dc]">
-        <div className="mx-auto flex max-w-[1240px] flex-col items-center justify-between gap-6 px-4 sm:px-6 lg:flex-row">
+      <footer className="relative z-10 border-t border-cyan-400/18 bg-[#050814] py-8 text-[12.5px] text-[#9eb4dc]">
+        <div className="mx-auto flex max-w-[1260px] flex-col items-center justify-between gap-6 px-4 sm:px-6 lg:flex-row">
           {/* Left: Brand Logo + Tagline */}
           <Link to="/" className="flex shrink-0 items-center gap-2.5">
             <BrandLogoMark size="sm" />

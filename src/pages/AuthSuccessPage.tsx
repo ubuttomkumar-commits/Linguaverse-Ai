@@ -8,7 +8,7 @@ import { AuthPortalLayout } from '../components/auth/AuthPortalLayout';
 
 export function AuthSuccessPage() {
   const { lang } = useLanguage();
-  const { user, profile } = useAuth();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const prefersReduced = useReducedMotion();
@@ -22,9 +22,7 @@ export function AuthSuccessPage() {
       ? '/login'
       : !user
         ? '/login'
-        : profile && !profile.onboardingCompleted
-          ? '/onboarding'
-          : '/app';
+        : '/app';
 
   useEffect(() => {
     if (flow === 'password-reset' || secondsLeft <= 0) return;
@@ -68,19 +66,10 @@ export function AuthSuccessPage() {
         ? 'আপনার ইমেইল যাচাই সফল হয়েছে এবং আপনার ব্যক্তিগত AI স্পিকিং ওয়ার্কস্পেস প্রস্তুত।'
         : 'অথেনটিকেশন সম্পন্ন হয়েছে। এখন আপনার ব্যক্তিগত LINGUAVERSE AI ওয়ার্কস্পেসে প্রবেশ করুন।';
 
-  const ctaLabelEn =
-    flow === 'password-reset'
-      ? 'Back to Login'
-      : destination === '/onboarding'
-        ? 'Start Quick Onboarding'
-        : 'Enter Workspace';
+  const ctaLabelEn = flow === 'password-reset' ? 'Back to Login' : 'Enter Workspace';
 
   const ctaLabelBn =
-    flow === 'password-reset'
-      ? 'লগইনে ফিরে যান'
-      : destination === '/onboarding'
-        ? 'অনবোর্ডিং শুরু করুন'
-        : 'ওয়ার্কস্পেসে প্রবেশ করুন';
+    flow === 'password-reset' ? 'লগইনে ফিরে যান' : 'ওয়ার্কস্পেসে প্রবেশ করুন';
 
   return (
     <AuthPortalLayout

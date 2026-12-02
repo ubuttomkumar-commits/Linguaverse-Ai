@@ -1,10 +1,27 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, RefreshCw, ShieldAlert, UserX } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Lock,
+  RefreshCw,
+  Save,
+  ShieldAlert,
+  UserX,
+} from 'lucide-react';
 import {
   decideAdminAppeal,
   fetchAdminModerationQueue,
   resolveAdminModerationReport,
 } from '../../services/p3Api';
+import {
+  createDefaultTrustSafetyPolicy,
+  type TrustSafetyPolicyConfig,
+} from '../../domain/adminEnterpriseOpsEngine';
+import {
+  fetchAdminEnterpriseConfig,
+  revokeAdminUserSessions,
+  saveAdminEnterpriseSection,
+} from '../../services/adminEnterpriseApi';
 import type {
   CommunityEnforcementAction,
   CommunityReportRecord,
@@ -25,14 +42,28 @@ export function AdminModerationTab({ lang }: AdminModerationTabProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notesByReport, setNotesByReport] = useState<Record<string, string>>({});
   const [levelByReport, setLevelByReport] = useState<Record<string, CommunityRestrictionLevel>>({});
+  const [policy, setPolicy] = useState<TrustSafetyPolicyConfig>(() =>
+    createDefaultTrustSafetyPolicy()
+  );
+  const [bannedWordsDraft, setBannedWordsDraft] = useState('scam, phishing, spamlink');
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [revokeUserIdInput, setRevokeUserIdInput] = useState('');
+  const [revokingSessions, setRevokingSessions] = useState(false);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchAdminModerationQueue();
+      const [data, cfgRes] = await Promise.all([
+        fetchAdminModerationQueue(),
+        fetchAdminEnterpriseConfig().catch(() => null),
+      ]);
       setReports(data.reports);
       setRestrictions(data.restrictions);
+      if (cfgRes?.config?.trust_safety) {
+        setPolicy(cfgRes.config.trust_safety);
+        setBannedWordsDraft(cfgRes.config.trust_safety.bannedWords.join(', '));
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Unable to load community moderation queue.'
@@ -45,6 +76,55 @@ export function AdminModerationTab({ lang }: AdminModerationTabProps) {
   useEffect(() => {
     void loadQueue();
   }, [loadQueue]);
+
+  const handleSaveSafetyPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPolicy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const words = bannedWordsDraft
+        .split(',')
+        .map((w) => w.trim().toLowerCase())
+        .filter(Boolean);
+      const res = await saveAdminEnterpriseSection('trust_safety', {
+        ...policy,
+        communityDirectMessagingEnabled: false,
+        bannedWords: words,
+      });
+      setPolicy(res.data);
+      setBannedWordsDraft(res.data.bannedWords.join(', '));
+      setNotice('Trust, safety, rate-limit, and Turnstile rules saved and audit logged.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save safety policy.');
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
+  const handleRevokeUserSessions = async (suspendAccount: boolean) => {
+    const uid = revokeUserIdInput.trim();
+    if (!uid) {
+      setError('Enter a target User ID to revoke sessions.');
+      return;
+    }
+    setRevokingSessions(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await revokeAdminUserSessions(uid, suspendAccount);
+      setNotice(
+        `Revoked ${res.revokedSessions} active session(s) for ${res.userId}${
+          res.suspended ? ' and suspended account' : ''
+        }.`
+      );
+      setRevokeUserIdInput('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to revoke user sessions.');
+    } finally {
+      setRevokingSessions(false);
+    }
+  };
 
   const handleResolve = async (
     report: CommunityReportRecord,
@@ -385,6 +465,135 @@ export function AdminModerationTab({ lang }: AdminModerationTabProps) {
           </div>
         )}
       </section>
+
+      {/* Trust, Safety & Anti-Abuse Command Policy */}
+      <section
+        data-testid="admin-trust-safety-policy"
+        className="space-y-4 rounded-xl border border-slate-800 bg-[#111827] p-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-white">
+              Trust, Safety & Anti-Abuse Controls
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Banned-word filters, community post rate limits, Turnstile bot gates, and instant session revocation.
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-2.5 py-1 font-mono text-[11px] text-emerald-300">
+            <Lock className="h-3 w-3" aria-hidden="true" />
+            COMMUNITY_DIRECT_MESSAGING_ENABLED = false
+          </span>
+        </div>
+
+        <form onSubmit={handleSaveSafetyPolicy} className="space-y-3 text-xs">
+          <div>
+            <label htmlFor="safety-banned-words" className="block text-slate-300">
+              Banned Words Filter (comma-separated)
+            </label>
+            <input
+              id="safety-banned-words"
+              type="text"
+              value={bannedWordsDraft}
+              onChange={(e) => setBannedWordsDraft(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0A0F1C] px-3 py-2 text-xs text-white"
+            />
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <label className="space-y-1">
+              <span className="text-slate-400">Max Posts / Hour</span>
+              <input
+                type="number"
+                min={1}
+                max={60}
+                value={policy.postsPerHourLimit}
+                onChange={(e) =>
+                  setPolicy((p) => ({ ...p, postsPerHourLimit: Number(e.target.value) }))
+                }
+                className="w-full rounded-lg border border-slate-700 bg-[#0A0F1C] px-2.5 py-1.5 font-mono text-white"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-slate-400">Auto-Hide Reports</span>
+              <input
+                type="number"
+                min={1}
+                max={10}
+                value={policy.autoHideReportThreshold}
+                onChange={(e) =>
+                  setPolicy((p) => ({ ...p, autoHideReportThreshold: Number(e.target.value) }))
+                }
+                className="w-full rounded-lg border border-slate-700 bg-[#0A0F1C] px-2.5 py-1.5 font-mono text-white"
+              />
+            </label>
+            <label className="flex items-center gap-2 pt-5 text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={policy.turnstileRequiredOnAuth}
+                onChange={(e) =>
+                  setPolicy((p) => ({ ...p, turnstileRequiredOnAuth: e.target.checked }))
+                }
+                className="h-4 w-4 accent-sky-500"
+              />
+              <span>Turnstile on Auth</span>
+            </label>
+            <label className="flex items-center gap-2 pt-5 text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={policy.turnstileRequiredOnCommunity}
+                onChange={(e) =>
+                  setPolicy((p) => ({ ...p, turnstileRequiredOnCommunity: e.target.checked }))
+                }
+                className="h-4 w-4 accent-sky-500"
+              />
+              <span>Turnstile on Posts</span>
+            </label>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingPolicy}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{savingPolicy ? 'Saving...' : 'Save Safety Policy'}</span>
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-end gap-2 border-t border-slate-800 pt-4 text-xs">
+          <div className="min-w-[220px] flex-1">
+            <label htmlFor="safety-revoke-uid" className="block text-[11px] text-slate-400">
+              Emergency Session Revocation / Suspend by User ID
+            </label>
+            <input
+              id="safety-revoke-uid"
+              type="text"
+              value={revokeUserIdInput}
+              onChange={(e) => setRevokeUserIdInput(e.target.value)}
+              placeholder="usr_..."
+              className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0A0F1C] px-3 py-1.5 font-mono text-xs text-white"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={revokingSessions}
+            onClick={() => void handleRevokeUserSessions(false)}
+            className="rounded-lg border border-amber-500/50 bg-amber-950/30 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-950/50 disabled:opacity-50 cursor-pointer"
+          >
+            Revoke Sessions
+          </button>
+          <button
+            type="button"
+            disabled={revokingSessions}
+            onClick={() => void handleRevokeUserSessions(true)}
+            className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50 cursor-pointer"
+          >
+            Suspend & Revoke All
+          </button>
+        </div>
+      </section>
     </div>
   );
 }
+

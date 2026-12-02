@@ -23,6 +23,7 @@ import type {
   SpeakingModeId,
   SpeakingSessionRecord,
 } from '../../types/domain';
+import { WordPronunciationBreakdown } from './WordPronunciationBreakdown';
 
 interface SpeakingSessionResultsProps {
   session: SpeakingSessionRecord;
@@ -228,6 +229,16 @@ export function SpeakingSessionResults({
             </div>
           ))}
         </div>
+
+        {model.correctedSentences.length > 0 && (
+          <div className="pt-2">
+            <WordPronunciationBreakdown
+              lang={lang}
+              learnerTranscript={model.correctedSentences[model.correctedSentences.length - 1].original}
+              referenceSentence={model.correctedSentences[model.correctedSentences.length - 1].corrected}
+            />
+          </div>
+        )}
       </section>
 
       {/* Strengths + Mistake Memory Sync Status */}

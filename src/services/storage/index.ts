@@ -25,6 +25,7 @@ function createLazyLocalRepository(): LinguaVerseRepository {
     restoreSession: () => load().then((r) => r.restoreSession()),
     verifyEmailOtp: (u, c) => load().then((r) => r.verifyEmailOtp(u, c)),
     resendEmailOtp: (u) => load().then((r) => r.resendEmailOtp(u)),
+    changePendingEmail: (u, e) => load().then((r) => r.changePendingEmail(u, e)),
     syncPasswordAfterReset: (e, p) =>
       load().then((r) => r.syncPasswordAfterReset?.(e, p)),
     hydrateServerUser: (p) =>

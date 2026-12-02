@@ -1,5 +1,6 @@
-const SHELL_CACHE = 'linguaverse-shell-v4';
-const FONTS_CACHE = 'linguaverse-fonts-v4';
+const SW_BUILD_VERSION = '2026-12-01-v8-cosmic-glass';
+const SHELL_CACHE = 'linguaverse-shell-v8';
+const FONTS_CACHE = 'linguaverse-fonts-v8';
 const ACTIVE_CACHES = new Set([SHELL_CACHE, FONTS_CACHE]);
 
 const PRECACHE_URLS = [

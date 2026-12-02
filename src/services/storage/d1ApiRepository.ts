@@ -95,22 +95,48 @@ export class CloudflareD1Repository implements LinguaVerseRepository {
       });
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
-        throw new Error('Request timed out. Please check your connection and try again.');
+        const timeoutErr = new Error(
+          'Request timed out. Please check your connection and try again.'
+        ) as Error & { code?: string };
+        timeoutErr.code = 'REQUEST_TIMEOUT';
+        throw timeoutErr;
       }
-      throw err;
+      const networkErr = new Error(
+        'Unable to connect to the server. Please check your internet connection and try again.'
+      ) as Error & { code?: string };
+      networkErr.code = 'NETWORK_ERROR';
+      throw networkErr;
     } finally {
       if (timeoutId !== null) clearTimeout(timeoutId);
     }
 
     if (!response.ok) {
       let message = `Request failed (${response.status})`;
+      let code: string | undefined;
+      let retryAfterSeconds: number | undefined;
       try {
-        const errBody = (await response.json()) as { error?: string };
+        const errBody = (await response.json()) as {
+          error?: string;
+          code?: string;
+          retryAfterSeconds?: number;
+        };
         if (errBody.error) message = errBody.error;
+        if (typeof errBody.code === 'string') code = errBody.code;
+        if (typeof errBody.retryAfterSeconds === 'number') {
+          retryAfterSeconds = errBody.retryAfterSeconds;
+        }
       } catch {
         // Ignore non-JSON error responses
       }
-      throw new Error(message);
+      const apiErr = new Error(message) as Error & {
+        status?: number;
+        code?: string;
+        retryAfterSeconds?: number;
+      };
+      apiErr.status = response.status;
+      if (code) apiErr.code = code;
+      if (retryAfterSeconds !== undefined) apiErr.retryAfterSeconds = retryAfterSeconds;
+      throw apiErr;
     }
 
     if (response.status === 204) {
@@ -123,7 +149,11 @@ export class CloudflareD1Repository implements LinguaVerseRepository {
   async register(payload: RegisterPayload): Promise<AuthResult> {
     const result = await this.request<AuthResult>('/api/v1/auth/register', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        name: payload.name.trim(),
+        email: payload.email.trim().toLowerCase(),
+      }),
     });
     this.setToken(result.session.token);
     return result;
@@ -132,7 +162,10 @@ export class CloudflareD1Repository implements LinguaVerseRepository {
   async login(payload: LoginPayload): Promise<AuthResult> {
     const result = await this.request<AuthResult>('/api/v1/auth/login', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        email: payload.email.trim().toLowerCase(),
+      }),
     });
     this.setToken(result.session.token);
     return result;
@@ -167,6 +200,27 @@ export class CloudflareD1Repository implements LinguaVerseRepository {
     return this.request<EmailOtpDeliveryInfo>('/api/v1/auth/resend-otp', {
       method: 'POST',
     });
+  }
+
+  async changePendingEmail(
+    _userId: string,
+    newEmail: string
+  ): Promise<{ user: UserAccount; otpDelivery: EmailOtpDeliveryInfo }> {
+    const res = await this.request<{
+      user: UserAccount;
+      session?: { token?: string };
+      otpDelivery: EmailOtpDeliveryInfo;
+    }>('/api/v1/auth/change-email', {
+      method: 'POST',
+      body: JSON.stringify({ newEmail: newEmail.trim().toLowerCase() }),
+    });
+    if (res.session?.token) {
+      this.setToken(res.session.token);
+    }
+    return {
+      user: res.user,
+      otpDelivery: res.otpDelivery,
+    };
   }
 
   async updateProfile(

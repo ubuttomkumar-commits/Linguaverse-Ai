@@ -6,6 +6,10 @@ export type WorkerAdminRole =
   | 'learner'
   | 'moderator'
   | 'content_manager'
+  | 'learning_manager'
+  | 'support_agent'
+  | 'finance_manager'
+  | 'compliance_auditor'
   | 'ai_ops'
   | 'admin'
   | 'super_admin';

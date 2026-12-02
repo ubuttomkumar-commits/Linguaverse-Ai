@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   BookOpen,
   CheckCircle2,
@@ -8,8 +9,10 @@ import {
   RotateCw,
   Search,
   Trash2,
+  Volume2,
 } from 'lucide-react';
 import { LearnerShell } from '../../components/layout/LearnerShell';
+import { playCorrectChime, playRetryThud, playTapPop } from '../../utils/soundFx';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -20,6 +23,7 @@ import {
 } from '../../services/p3Api';
 import {
   isVocabCardDue,
+  validateActiveSentenceProduction,
   VOCAB_SRS_ALGORITHM_VERSION,
   type VocabDeckSummary,
   type VocabDifficulty,
@@ -48,6 +52,7 @@ export function VocabularyPage() {
   // Review session state
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [showAnswer, setShowAnswer] = useState(false);
+  const [activeProductionSentence, setActiveProductionSentence] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
 
   // Add card form
@@ -195,8 +200,29 @@ export function VocabularyPage() {
     }
   };
 
+  const activeProductionCheck = useMemo(() => {
+    if (!activeReviewCard) return null;
+    return validateActiveSentenceProduction(activeReviewCard.word, activeProductionSentence);
+  }, [activeReviewCard, activeProductionSentence]);
+
+  const requiresProductionForMastery = Boolean(
+    activeReviewCard && activeReviewCard.consecutivePasses >= 2
+  );
+
   const handleSubmitRating = async (rating: VocabRecallRating) => {
     if (!activeReviewCard || submittingReview) return;
+    if (
+      requiresProductionForMastery &&
+      (rating === 'good' || rating === 'easy') &&
+      !activeProductionCheck?.valid
+    ) {
+      setError(
+        lang === 'bn'
+          ? 'মাস্টারি আনলক করতে আগে এই শব্দ দিয়ে অন্তত ৪ শব্দের একটি নিজস্ব ইংরেজি বাক্য লিখুন।'
+          : 'Write your own sentence (4+ words) using this expression before unlocking Mastery.'
+      );
+      return;
+    }
     setSubmittingReview(true);
     setError(null);
     try {
@@ -205,6 +231,7 @@ export function VocabularyPage() {
       setCards(res.cards);
       setSummary(res.summary);
       setShowAnswer(false);
+      setActiveProductionSentence('');
       const nextDue = res.cards.find((c) => isVocabCardDue(c) && c.id !== activeReviewCard.id);
       setReviewingId(nextDue ? nextDue.id : null);
       setNotice(
@@ -387,39 +414,161 @@ export function VocabularyPage() {
               </button>
             </div>
 
-            <div className="py-6 text-center">
-              <h2 className="font-portal text-2xl font-bold text-white sm:text-3xl">
-                {activeReviewCard.word}
-              </h2>
-              {activeReviewCard.phoneticHint && (
-                <p className="mt-1 font-mono text-xs text-cyan-300">
-                  /{activeReviewCard.phoneticHint}/
-                </p>
-              )}
-
-              {!showAnswer ? (
-                <div className="mt-6">
-                  <p className="text-xs text-slate-400">
-                    {lang === 'bn'
-                      ? 'উত্তর দেখার আগে শব্দটির অর্থ ও একটি ইংরেজি বাক্য মনে করার চেষ্টা করুন।'
-                      : 'Recall the meaning and say an example sentence aloud before revealing.'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setShowAnswer(true)}
-                    className="lv-portal-btn mt-4 rounded-xl px-6 py-2.5 text-xs font-semibold text-white cursor-pointer"
+            <div className="py-5 text-center">
+              {/* Memrise-Grade 3D Perspective Flip Flashcard */}
+              <div className="lv-flip-card mx-auto max-w-xl">
+                <div className={`lv-flip-inner ${showAnswer ? 'is-flipped' : ''}`}>
+                  {/* Front Face */}
+                  <div
+                    className={`lv-flip-face rounded-2xl border border-cyan-400/30 bg-gradient-to-b from-[#0E193E] to-[#081028] p-6 shadow-lg ${
+                      showAnswer ? 'pointer-events-none hidden' : 'block'
+                    }`}
                   >
-                    {lang === 'bn' ? 'অর্থ ও উদাহরণ দেখুন' : 'Reveal Meaning & Example'}
-                  </button>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+                      {lang === 'bn' ? 'ফ্ল্যাশকার্ড সামনে' : 'Recall Prompt'}
+                    </p>
+                    <h2 className="font-portal mt-2 text-2xl font-bold text-white sm:text-3xl">
+                      {activeReviewCard.word}
+                    </h2>
+                    {activeReviewCard.phoneticHint && (
+                      <p className="mt-1 font-mono text-xs text-cyan-300">
+                        {activeReviewCard.phoneticHint}
+                      </p>
+                    )}
+
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTapPop();
+                          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                            window.speechSynthesis.cancel();
+                            const u = new SpeechSynthesisUtterance(activeReviewCard.word);
+                            u.lang = 'en-US';
+                            u.rate = 1.0;
+                            window.speechSynthesis.speak(u);
+                          }
+                        }}
+                        className="lv-tactile-btn inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0A1330] px-3 py-1.5 text-xs font-semibold text-sky-200 hover:border-sky-400 cursor-pointer"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>1.0x</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTapPop();
+                          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                            window.speechSynthesis.cancel();
+                            const u = new SpeechSynthesisUtterance(activeReviewCard.word);
+                            u.lang = 'en-US';
+                            u.rate = 0.72;
+                            window.speechSynthesis.speak(u);
+                          }
+                        }}
+                        className="lv-tactile-btn inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0A1330] px-3 py-1.5 text-xs font-semibold text-violet-200 hover:border-violet-400 cursor-pointer"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>0.7x Slow</span>
+                      </button>
+                    </div>
+
+                    <p className="mt-4 text-xs text-slate-400">
+                      {lang === 'bn'
+                        ? 'কার্ড ফ্লিপ করার আগে শব্দটির অর্থ ও একটি বাস্তব বাক্য মনে করুন।'
+                        : 'Recall the meaning and say an example chunk aloud before flipping.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTapPop();
+                        setShowAnswer(true);
+                      }}
+                      className="lv-tactile-btn lv-portal-btn mt-4 rounded-xl px-6 py-2.5 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      {lang === 'bn' ? '৩ডি কার্ড ফ্লিপ করুন' : 'Flip 3D Card'}
+                    </button>
+                  </div>
                 </div>
-              ) : (
-                <div className="mx-auto mt-5 max-w-xl space-y-3 text-left">
-                  <div className="rounded-xl border border-slate-800 bg-[#060C22] p-4">
-                    <p className="text-sm font-semibold text-white">{activeReviewCard.meaningEn}</p>
-                    <p className="mt-1 text-sm text-cyan-200">{activeReviewCard.meaningBn}</p>
+              </div>
+
+              {showAnswer && (
+                <div className="mx-auto mt-3 max-w-xl space-y-3 text-left">
+                  <div className="rounded-2xl border border-emerald-500/35 bg-[#060C22] p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-base font-bold text-white">{activeReviewCard.word}</p>
+                        <p className="mt-1 text-sm font-semibold text-slate-100">{activeReviewCard.meaningEn}</p>
+                        <p className="mt-1 text-sm text-cyan-200">{activeReviewCard.meaningBn}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTapPop();
+                          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                            window.speechSynthesis.cancel();
+                            const u = new SpeechSynthesisUtterance(activeReviewCard.exampleSentence || activeReviewCard.word);
+                            u.lang = 'en-US';
+                            u.rate = 0.92;
+                            window.speechSynthesis.speak(u);
+                          }
+                        }}
+                        aria-label="Listen to example sentence"
+                        className="rounded-lg border border-slate-700 bg-[#0B1430] p-2 text-sky-300 hover:border-sky-400 cursor-pointer shrink-0"
+                      >
+                        <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
                     <p className="mt-3 border-t border-slate-800 pt-2.5 text-xs italic text-slate-300">
                       "{activeReviewCard.exampleSentence}"
                     </p>
+                  </div>
+
+                  {/* Memrise Weakness Solver: Active Sentence Production Gate */}
+                  <div className="rounded-xl border border-cyan-400/25 bg-[#07102B] p-3.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="active-sentence-production"
+                        className="text-xs font-semibold text-cyan-200"
+                      >
+                        {requiresProductionForMastery
+                          ? lang === 'bn'
+                            ? 'সক্রিয় বাক্য তৈরি (মাস্টারির জন্য আবশ্যক)'
+                            : 'Active Sentence Production (Required for Mastery)'
+                          : lang === 'bn'
+                            ? 'নিজস্ব বাক্যে ব্যবহার করুন (সক্রিয় অনুশীলন)'
+                            : 'Use in Your Own Sentence (Active Recall)'}
+                      </label>
+                      <Link
+                        to="/app/transfer-lab"
+                        className="text-[11px] font-medium text-sky-300 underline hover:text-sky-200"
+                      >
+                        {lang === 'bn' ? 'ট্রান্সফার ল্যাবে বলুন →' : 'Speak in Transfer Lab →'}
+                      </Link>
+                    </div>
+                    <input
+                      id="active-sentence-production"
+                      type="text"
+                      value={activeProductionSentence}
+                      onChange={(e) => setActiveProductionSentence(e.target.value)}
+                      placeholder={
+                        lang === 'bn'
+                          ? `"${activeReviewCard.word}" ব্যবহার করে একটি ইংরেজি বাক্য লিখুন...`
+                          : `Write your own sentence using "${activeReviewCard.word}"...`
+                      }
+                      className="lv-auth-input w-full rounded-xl px-3 py-2 text-xs text-white"
+                    />
+                    {activeProductionSentence.trim().length > 0 && activeProductionCheck && (
+                      <p
+                        className={`text-[11px] ${
+                          activeProductionCheck.valid ? 'text-emerald-300' : 'text-amber-300'
+                        }`}
+                      >
+                        {lang === 'bn'
+                          ? activeProductionCheck.reasonBn
+                          : activeProductionCheck.reasonEn}
+                      </p>
+                    )}
                   </div>
 
                   <div className="pt-2">
@@ -441,8 +590,12 @@ export function VocabularyPage() {
                           key={opt.id}
                           type="button"
                           disabled={submittingReview}
-                          onClick={() => void handleSubmitRating(opt.id)}
-                          className={`rounded-xl border bg-[#0B122C] px-3 py-2.5 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer ${opt.tone}`}
+                          onClick={() => {
+                            if (opt.id === 'again') playRetryThud();
+                            else playCorrectChime(opt.id === 'easy' ? 3 : 1);
+                            void handleSubmitRating(opt.id);
+                          }}
+                          className={`lv-tactile-btn rounded-xl border bg-[#0B122C] px-3 py-2.5 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer ${opt.tone}`}
                         >
                           {lang === 'bn' ? opt.bn : opt.en}
                         </button>

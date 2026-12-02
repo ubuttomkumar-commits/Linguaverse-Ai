@@ -48,6 +48,7 @@ import {
 } from '../../utils/voiceRecorder';
 import { deleteAudioBlob, getAudioBlob, saveAudioBlob } from '../../utils/audioBlobStore';
 import { speakEnglishExample, stopSpeaking } from '../../utils/speechSynthesis';
+import { RoleplayDialogueTheatre } from './RoleplayDialogueTheatre';
 import type {
   ExplanationLanguage,
   PressureLadderLevelId,
@@ -1032,6 +1033,33 @@ export function ImmersiveScenarioRoom({
           aria-label={lang === 'bn' ? 'কথোপকথনের ট্রান্সক্রিপ্ট' : 'Conversation transcript'}
           className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5"
         >
+          {/* Interactive Roleplay Dialogue Spotlight (Listen + Bilingual Grammar Insight) */}
+          {(() => {
+            const latestAiTurn = [...messages].reverse().find((m) => m.role === 'ai');
+            if (!latestAiTurn) return null;
+            return (
+              <RoleplayDialogueTheatre
+                lang={lang}
+                scenarioTitle={lang === 'bn' ? scenario.titleBn : scenario.titleEn}
+                partnerName={scenario.aiParticipantName}
+                partnerRole={
+                  lang === 'bn' ? scenario.aiParticipantRoleBn : scenario.aiParticipantRoleEn
+                }
+                partnerLine={latestAiTurn.text}
+                learnerDraft={draftInput}
+                grammarHintEn={
+                  adaptation.inRoomCoachingCuesEn[0] ??
+                  `Keep your reply anchored to ${scenario.requiredTaskEn} using polite modal phrasing.`
+                }
+                grammarHintBn={
+                  adaptation.inRoomCoachingCuesBn[0] ??
+                  `বিনয়ী ও প্রাকৃতিক ইংরেজি বাক্য গঠনে মূল লক্ষ্য (${scenario.requiredTaskBn}) স্পষ্ট রাখুন।`
+                }
+                pressureLabel={`L${activeTier.levelNumber} · ${lang === 'bn' ? activeTier.titleBn : activeTier.titleEn}`}
+              />
+            );
+          })()}
+
           {messages.map((turn) => {
             const isLearner = turn.role === 'learner';
             const hintVisible = Boolean(showBnHints[turn.id]);

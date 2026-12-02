@@ -400,6 +400,32 @@ export class LocalPersistenceRepository implements LinguaVerseRepository {
     user: StoredUserRecord
   ): Promise<EmailOtpDeliveryInfo> {
     const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const existing = db.emailVerificationTokens[user.id] ?? [];
+
+    // Enforce max 5 OTP sends per email per hour
+    const hourCutoff = nowMs - 60 * 60 * 1000;
+    const recentForEmail = Object.values(db.emailVerificationTokens)
+      .flat()
+      .filter(
+        (t) =>
+          t.email.toLowerCase() === user.email.toLowerCase() &&
+          Date.parse(t.createdAt) > hourCutoff
+      );
+    if (recentForEmail.length >= 5) {
+      const err = new Error(
+        'Maximum 5 verification codes per hour reached for this email. Please try again later.'
+      ) as Error & { status?: number; code?: string };
+      err.status = 429;
+      err.code = 'OTP_HOURLY_LIMIT';
+      throw err;
+    }
+
+    // Invalidate ALL previous unconsumed OTPs when a new OTP is issued
+    const invalidated = existing.map((t) =>
+      t.consumedAt ? t : { ...t, consumedAt: nowIso }
+    );
+
     const otpCode = generateSixDigitOtp();
     const otpHash = await hashOtpCode(user.email, otpCode);
     const expiresAt = new Date(nowMs + OTP_EXPIRY_MS).toISOString();
@@ -413,11 +439,11 @@ export class LocalPersistenceRepository implements LinguaVerseRepository {
       expiresAt,
       resendAvailableAt,
       attempts: 0,
-      createdAt: new Date(nowMs).toISOString(),
+      createdAt: nowIso,
+      purpose: 'email_verification',
     };
 
-    const existing = db.emailVerificationTokens[user.id] ?? [];
-    db.emailVerificationTokens[user.id] = [record, ...existing].slice(0, 5);
+    db.emailVerificationTokens[user.id] = [record, ...invalidated].slice(0, 10);
     this.writeDb(db);
 
     const deliveryMode: EmailOtpDeliveryInfo['deliveryMode'] = 'local_dev_preview';
@@ -427,6 +453,10 @@ export class LocalPersistenceRepository implements LinguaVerseRepository {
       expiresAt,
       resendAvailableAt,
       deliveryMode,
+      delivered: false,
+      deliveryStatus: 'provider_not_configured',
+      provider: 'none',
+      hourlyRemaining: Math.max(0, 5 - (recentForEmail.length + 1)),
       devPreviewOtp: otpCode,
     };
   }
@@ -449,7 +479,12 @@ export class LocalPersistenceRepository implements LinguaVerseRepository {
     const db = this.readDb();
     const existing = Object.values(db.users).find((u) => u.email === email);
     if (existing) {
-      throw new Error('An account with this email already exists. Please log in instead.');
+      const dupErr = new Error(
+        'An account with this email already exists. Please log in instead.'
+      ) as Error & { status?: number; code?: string };
+      dupErr.status = 409;
+      dupErr.code = 'EMAIL_EXISTS';
+      throw dupErr;
     }
 
     const now = new Date().toISOString();
@@ -715,6 +750,48 @@ export class LocalPersistenceRepository implements LinguaVerseRepository {
     }
 
     return this.issueEmailOtpToken(db, user);
+  }
+
+  async changePendingEmail(
+    userId: string,
+    newEmail: string
+  ): Promise<{ user: UserAccount; otpDelivery: EmailOtpDeliveryInfo }> {
+    const db = this.readDb();
+    const user = db.users[userId];
+    if (!user) {
+      throw new Error('Account not found.');
+    }
+    if (user.emailVerified) {
+      throw new Error('Email address is already verified.');
+    }
+
+    const normalized = normalizeEmail(newEmail);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalized)) {
+      throw new Error('Please enter a valid email address.');
+    }
+    if (normalized === user.email.toLowerCase()) {
+      throw new Error('Please enter a different email address than your current one.');
+    }
+    const duplicate = Object.values(db.users).find(
+      (u) => u.id !== userId && u.email.toLowerCase() === normalized
+    );
+    if (duplicate) {
+      const dupErr = new Error('An account with this email already exists.') as Error & {
+        status?: number;
+        code?: string;
+      };
+      dupErr.status = 409;
+      dupErr.code = 'EMAIL_EXISTS';
+      throw dupErr;
+    }
+
+    user.email = normalized;
+    db.users[userId] = user;
+    const otpDelivery = await this.issueEmailOtpToken(db, user);
+    return {
+      user: stripSecrets(user),
+      otpDelivery,
+    };
   }
 
   async updateProfile(

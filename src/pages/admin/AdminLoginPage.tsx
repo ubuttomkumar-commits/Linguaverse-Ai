@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { useLandingLiteMode } from '../../hooks/useLandingLiteMode';
 import {
   bootstrapInitialAdmin,
   loginAdminPortal,
@@ -29,6 +30,7 @@ export function AdminLoginPage({
   onRefreshStatus,
 }: AdminLoginPageProps) {
   const { lang, setLang } = useLanguage();
+  const { liteMode } = useLandingLiteMode();
   const isBootstrapMode = !authStatus.hasAdminAccount && authStatus.bootstrapAvailable;
 
   const [name, setName] = useState('');
@@ -116,12 +118,21 @@ export function AdminLoginPage({
   };
 
   return (
-    <div className="min-h-screen bg-[#05091F] text-slate-100 flex flex-col">
+    <div
+      data-lite-mode={liteMode ? 'true' : 'false'}
+      className="relative min-h-screen overflow-x-clip bg-[#050814] text-slate-100 flex flex-col"
+    >
+      {/* Subtle Ambient Cosmic Cyan & Violet Volumetric Orbs */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        <div className="lv-cosmic-orb absolute -left-32 -top-24 h-[460px] w-[460px] rounded-full bg-[radial-gradient(circle,rgba(6,182,212,0.16)_0%,rgba(99,102,241,0.08)_50%,transparent_76%)] blur-3xl" />
+        <div className="lv-cosmic-orb absolute -right-32 bottom-[10%] h-[480px] w-[480px] rounded-full bg-[radial-gradient(circle,rgba(139,92,246,0.16)_0%,rgba(168,85,247,0.08)_50%,transparent_76%)] blur-3xl" />
+      </div>
+
       {/* Minimal Admin Portal Top Bar */}
-      <header className="border-b border-slate-800/80 bg-[#070D24]/90 backdrop-blur-md">
+      <header className="relative z-10 border-b border-cyan-400/20 bg-[#050814]/84 backdrop-blur-xl">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#3B82F6] to-[#6366F1] text-white font-bold shadow-lg shadow-blue-950/50">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#06B6D4] via-[#6366F1] to-[#A855F7] text-white font-bold shadow-[0_0_20px_rgba(6,182,212,0.38)]">
               <ShieldCheck className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
@@ -136,13 +147,13 @@ export function AdminLoginPage({
             <button
               type="button"
               onClick={() => setLang(lang === 'en' ? 'bn' : 'en')}
-              className="rounded-lg border border-slate-700 bg-slate-900/70 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-cyan-400/50 cursor-pointer"
+              className="rounded-lg border border-cyan-400/25 bg-[#0B122B]/80 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-cyan-400/55 cursor-pointer"
             >
               {lang === 'en' ? 'বাংলা' : 'English'}
             </button>
             <a
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#0B122C] px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/20 bg-[#0B122B]/80 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-cyan-400/45 hover:text-white"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{lang === 'bn' ? 'লার্নার অ্যাপ' : 'User App'}</span>
@@ -151,8 +162,8 @@ export function AdminLoginPage({
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0B122C]/95 p-6 sm:p-8 shadow-2xl shadow-black/50">
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 py-10">
+        <div className="lv-portal-panel w-full max-w-md rounded-2xl p-6 sm:p-8">
           <div className="flex items-center gap-2 text-xs font-semibold text-cyan-300">
             {isBootstrapMode ? (
               <KeyRound className="h-4 w-4" aria-hidden="true" />
@@ -329,7 +340,7 @@ export function AdminLoginPage({
             <button
               type="submit"
               disabled={submitting || (!authStatus.hasAdminAccount && !authStatus.bootstrapAvailable)}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#3B82F6] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#2563EB] disabled:opacity-60 transition-colors cursor-pointer"
+              className="lv-glow-cta w-full inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60 cursor-pointer"
             >
               {submitting ? (
                 <>

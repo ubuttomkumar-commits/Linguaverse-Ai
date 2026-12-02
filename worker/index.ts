@@ -14,11 +14,13 @@ import {
   hashPasswordPbkdf2,
   sha256Hex,
   signSessionJwt,
+  timingSafeHexEqual,
   verifyPasswordPbkdf2,
   verifySessionJwt,
 } from './services/crypto';
 import { sendWorkerOtpEmail } from './services/email';
 import { callWorkerGeminiJson, resolveWorkerGeminiModels } from './services/gemini';
+import { verifyTurnstileToken } from './services/turnstile';
 import {
   JwtSecretConfigError,
   resolveAllowedCorsOrigin,
@@ -26,6 +28,7 @@ import {
   validateAudioUploadConstraints,
   verifyImageMagicBytes,
 } from '../src/domain/securityPolicy';
+import { verifyAudioMagicBytes } from '../src/domain/redTeamSecurityEngine';
 import {
   createDefaultCmsConfig,
   sanitizeCmsConfigPatch,
@@ -41,14 +44,26 @@ import {
 import { isValidSpeakingModeId } from '../src/domain/speakingScenarios';
 import { normalizePressureLevel } from '../src/domain/pressureLadder';
 import type { SpeakingPressureLevel } from '../src/types/domain';
+import {
+  evaluatePasswordStrength,
+  isValidEmailAddress,
+} from '../src/domain/authSecurityEngine';
 import { registerParts06To12Routes, type WorkerRouteDeps } from './routes/parts06To12Routes';
 import { registerLearnerPersistenceRoutes } from './routes/learnerPersistenceRoutes';
 import { registerP3CommunityVocabBillingRoutes } from './routes/p3CommunityVocabBillingRoutes';
 import { registerWorkerPrd61Routes } from './routes/prd61Routes';
+import {
+  publishDueScheduledPipelineItems,
+  registerWorkerPrd90Routes,
+} from './routes/prd90Routes';
+import { registerWorkerAdminEnterpriseRoutes } from './routes/adminEnterpriseRoutes';
 
-const OTP_EXPIRY_MS = 10 * 60 * 1000;
-const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const OTP_MAX_ATTEMPTS = 5;
+const OTP_MAX_SENDS_PER_HOUR = 5;
+const OTP_HOURLY_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const SESSION_SHORT_TTL_SECONDS = 60 * 60 * 24; // 24 hours when rememberMe is false
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 const SESSION_COOKIE_NAME = 'lv_session';
 
@@ -56,6 +71,10 @@ const ADMIN_ALLOWED_ROLES = new Set<WorkerAdminRole>([
   'super_admin',
   'admin',
   'content_manager',
+  'learning_manager',
+  'support_agent',
+  'finance_manager',
+  'compliance_auditor',
   'ai_ops',
   'moderator',
 ]);
@@ -176,6 +195,26 @@ async function checkRateLimit(c: AppContext, bucket: string, maxPerMinute: numbe
   return true;
 }
 
+async function checkEmailRateLimit(
+  c: AppContext,
+  bucket: string,
+  email: string,
+  maxPerMinute: number
+): Promise<boolean> {
+  const kv = c.env.RATE_LIMIT_KV ?? c.env.LINGUAVERSE_KV;
+  if (!kv || !email) return true;
+  const emailDigest = await sha256Hex(email.trim().toLowerCase());
+  const minuteWindow = Math.floor(Date.now() / 60_000);
+  const key = `rl_email:${bucket}:${emailDigest}:${minuteWindow}`;
+  const current = Number((await kv.get(key)) || '0');
+  if (current >= maxPerMinute) {
+    c.header('Retry-After', '60');
+    return false;
+  }
+  await kv.put(key, String(current + 1), { expirationTtl: 90 });
+  return true;
+}
+
 const WORKER_ACCOUNT_LOCKOUT_MAX_ATTEMPTS = 5;
 const WORKER_ACCOUNT_LOCKOUT_TTL_SECONDS = 15 * 60; // 15 minutes
 
@@ -269,14 +308,18 @@ function extractToken(c: AppContext): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-function setSessionCookie(c: AppContext, token: string): void {
+function setSessionCookie(
+  c: AppContext,
+  token: string,
+  ttlSeconds: number = SESSION_TTL_SECONDS
+): void {
   const isProd = c.env.APP_ENV === 'production' || c.env.APP_ENV === 'staging';
   const attrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     isProd ? 'SameSite=None' : 'SameSite=Lax',
-    `Max-Age=${SESSION_TTL_SECONDS}`,
+    `Max-Age=${ttlSeconds}`,
   ];
   if (isProd) {
     attrs.push('Secure', 'Partitioned');
@@ -336,12 +379,23 @@ async function resolveAuthenticatedUser(c: AppContext): Promise<AuthUserContext 
     return null;
   }
 
+  let effectiveRole: WorkerAdminRole = userRow.role;
+  const extRoleRow = await c.env.DB.prepare(
+    `SELECT extended_role FROM user_extended_roles WHERE user_id = ? LIMIT 1`
+  )
+    .bind(userRow.id)
+    .first<{ extended_role: WorkerAdminRole }>()
+    .catch(() => null);
+  if (extRoleRow?.extended_role) {
+    effectiveRole = extRoleRow.extended_role;
+  }
+
   return {
     id: userRow.id,
     name: userRow.name,
     email: userRow.email,
     plan: userRow.plan,
-    role: userRow.role,
+    role: effectiveRole,
     emailVerified: Boolean(userRow.email_verified),
     accountStatus: userRow.account_status,
     createdAt: userRow.created_at,
@@ -365,7 +419,17 @@ async function requireAuth(c: AppContext, opts: { requireVerified?: boolean } = 
 
 async function requireAdmin(
   c: AppContext,
-  allowedRoles: WorkerAdminRole[] = ['super_admin', 'admin', 'content_manager', 'ai_ops', 'moderator']
+  allowedRoles: WorkerAdminRole[] = [
+    'super_admin',
+    'admin',
+    'content_manager',
+    'learning_manager',
+    'support_agent',
+    'finance_manager',
+    'compliance_auditor',
+    'ai_ops',
+    'moderator',
+  ]
 ): Promise<AuthUserContext | Response> {
   const auth = await requireAuth(c, { requireVerified: true });
   if (auth instanceof Response) return auth;
@@ -688,30 +752,65 @@ app.get('/api/v1/speaking/health', (c) =>
 // ============================================================================
 // Authentication & Real Gmail 6-Digit OTP Verification
 // ============================================================================
+async function checkHourlyEmailOtpQuota(
+  env: WorkerEnv,
+  email: string
+): Promise<{ allowed: boolean; used: number; remaining: number; retryAfterSeconds: number }> {
+  const normalizedEmail = email.trim().toLowerCase();
+  const cutoffIso = new Date(Date.now() - OTP_HOURLY_WINDOW_MS).toISOString();
+  const rows = await env.DB.prepare(
+    `SELECT created_at
+     FROM email_verification_tokens
+     WHERE email = ? AND created_at > ?
+     ORDER BY created_at ASC`
+  )
+    .bind(normalizedEmail, cutoffIso)
+    .all<{ created_at: string }>();
+
+  const used = rows.results.length;
+  if (used >= OTP_MAX_SENDS_PER_HOUR) {
+    const oldest = rows.results[used - OTP_MAX_SENDS_PER_HOUR];
+    const oldestMs = oldest ? Date.parse(oldest.created_at) : Date.now();
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((oldestMs + OTP_HOURLY_WINDOW_MS - Date.now()) / 1000)
+    );
+    return { allowed: false, used, remaining: 0, retryAfterSeconds };
+  }
+
+  return {
+    allowed: true,
+    used,
+    remaining: Math.max(0, OTP_MAX_SENDS_PER_HOUR - used),
+    retryAfterSeconds: 0,
+  };
+}
+
 async function issueOtpAndSend(
   env: WorkerEnv,
   user: { id: string; name: string; email: string }
 ) {
+  const normalizedEmail = user.email.trim().toLowerCase();
   const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   const otpCode = generateSixDigitOtp();
-  const otpHash = await hashOtp(user.email, otpCode);
+  const otpHash = await hashOtp(normalizedEmail, otpCode);
   const expiresAt = new Date(nowMs + OTP_EXPIRY_MS).toISOString();
   const resendAvailableAt = new Date(nowMs + OTP_RESEND_COOLDOWN_MS).toISOString();
 
-  await env.DB.prepare(
-    `INSERT INTO email_verification_tokens (
-      id, user_id, email, otp_hash, expires_at, attempts, created_at
-    ) VALUES (?, ?, ?, ?, ?, 0, ?)`
-  )
-    .bind(
-      generateRandomId('otp'),
-      user.id,
-      user.email,
-      otpHash,
-      expiresAt,
-      new Date(nowMs).toISOString()
-    )
-    .run();
+  // Invalidate ALL previous unconsumed OTPs for this account before issuing a new one
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE email_verification_tokens
+       SET consumed_at = ?
+       WHERE user_id = ? AND consumed_at IS NULL`
+    ).bind(nowIso, user.id),
+    env.DB.prepare(
+      `INSERT INTO email_verification_tokens (
+        id, user_id, email, otp_hash, expires_at, attempts, created_at
+      ) VALUES (?, ?, ?, ?, ?, 0, ?)`
+    ).bind(generateRandomId('otp'), user.id, normalizedEmail, otpHash, expiresAt, nowIso),
+  ]);
 
   const kv = env.LINGUAVERSE_KV ?? env.RATE_LIMIT_KV;
   if (kv) {
@@ -719,25 +818,49 @@ async function issueOtpAndSend(
   }
 
   const emailRes = await sendWorkerOtpEmail(env, {
-    toEmail: user.email,
+    toEmail: normalizedEmail,
     recipientName: user.name,
     otpCode,
   });
 
-  const isDevPreview = !emailRes.delivered && env.APP_ENV !== 'production';
+  // Never expose OTP codes in staging or production, and never when a configured provider fails
+  const isProdOrStaging = env.APP_ENV === 'production' || env.APP_ENV === 'staging';
+  const isLocalDevPreview =
+    !isProdOrStaging && emailRes.status === 'provider_not_configured';
+  const quotaAfter = await checkHourlyEmailOtpQuota(env, normalizedEmail);
 
   return {
-    email: user.email,
+    email: normalizedEmail,
     expiresAt,
     resendAvailableAt,
-    deliveryMode: emailRes.delivered ? 'email_provider' : 'local_dev_preview',
-    ...(isDevPreview ? { devPreviewOtp: otpCode } : {}),
+    deliveryMode: emailRes.delivered ? ('email_provider' as const) : ('local_dev_preview' as const),
+    delivered: emailRes.delivered,
+    deliveryStatus: emailRes.status,
+    provider: emailRes.provider,
+    hourlyRemaining: quotaAfter.remaining,
+    ...(emailRes.status === 'delivery_failed' && emailRes.error
+      ? { deliveryError: 'Unable to deliver verification email right now. Please try resending shortly.' }
+      : {}),
+    ...(isLocalDevPreview ? { devPreviewOtp: otpCode } : {}),
   };
+}
+
+function isSqliteUniqueEmailError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /UNIQUE constraint failed|SQLITE_CONSTRAINT/i.test(msg);
 }
 
 app.post('/api/v1/auth/register', async (c) => {
   if (!(await checkRateLimit(c, 'auth_register', 10))) {
-    return c.json({ error: 'Too many registration attempts. Please try again in a minute.' }, 429);
+    c.header('Retry-After', '60');
+    return c.json(
+      {
+        error: 'Too many registration attempts. Please try again in a minute.',
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: 60,
+      },
+      429
+    );
   }
 
   const body = (await c.req.json().catch(() => ({}))) as {
@@ -745,27 +868,61 @@ app.post('/api/v1/auth/register', async (c) => {
     email?: string;
     password?: string;
     plan?: string;
+    turnstileToken?: string;
   };
+
+  const turnstileCheck = await verifyTurnstileToken({
+    secretKey: c.env.TURNSTILE_SECRET_KEY,
+    token: body.turnstileToken,
+    remoteIp: c.req.header('CF-Connecting-IP') || undefined,
+  });
+  if (!turnstileCheck.ok) {
+    return c.json(
+      {
+        error: 'Bot verification failed. Please complete the Turnstile challenge and try again.',
+        code: 'TURNSTILE_FAILED',
+        reason: turnstileCheck.errorCode,
+      },
+      403
+    );
+  }
+
   const name = (body.name || '').trim();
   const email = (body.email || '').trim().toLowerCase();
   const password = body.password || '';
   const plan = 'free';
 
   if (name.length < 2) {
-    return c.json({ error: 'Please enter your full name (at least 2 characters).' }, 400);
+    return c.json(
+      { error: 'Please enter your full name (at least 2 characters).', code: 'INVALID_NAME' },
+      400
+    );
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return c.json({ error: 'Please enter a valid email address.' }, 400);
+  if (!isValidEmailAddress(email)) {
+    return c.json(
+      { error: 'Please enter a valid email address.', code: 'INVALID_EMAIL' },
+      400
+    );
   }
-  if (password.length < 8) {
-    return c.json({ error: 'Password must be at least 8 characters long.' }, 400);
+  const passwordStrength = evaluatePasswordStrength(password);
+  if (password.length < 8 || !passwordStrength.meetsMinimum) {
+    return c.json(
+      {
+        error: 'Password must be at least 8 characters and combine letters and numbers.',
+        code: 'WEAK_PASSWORD',
+      },
+      400
+    );
   }
 
   const existing = await c.env.DB.prepare(`SELECT id FROM users WHERE email = ? LIMIT 1`)
     .bind(email)
     .first();
   if (existing) {
-    return c.json({ error: 'An account with this email already exists.' }, 409);
+    return c.json(
+      { error: 'An account with this email already exists.', code: 'EMAIL_EXISTS' },
+      409
+    );
   }
 
   const nowIso = new Date().toISOString();
@@ -773,22 +930,32 @@ app.post('/api/v1/auth/register', async (c) => {
   const salt = generateSaltHex(16);
   const passwordHash = await hashPasswordPbkdf2(password, salt);
 
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      `INSERT INTO users (
-        id, name, email, password_salt, password_hash, email_verified,
-        account_status, plan, role, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 0, 'active', ?, 'learner', ?, ?)`
-    ).bind(userId, name, email, salt, passwordHash, plan, nowIso, nowIso),
-    c.env.DB.prepare(
-      `INSERT INTO learner_profiles (
-        user_id, preferred_ui_language, explanation_language, self_estimated_level,
-        primary_goal, daily_time_goal_minutes, spaced_repetition_preset,
-        store_mic_recordings, log_ai_evaluations, privacy_consent_updated_at,
-        onboarding_completed, diagnostic_completed, updated_at
-      ) VALUES (?, 'en', 'bn', 'A2', 'daily_speaking', 15, 'standard', 1, 1, ?, 0, 0, ?)`
-    ).bind(userId, nowIso, nowIso),
-  ]);
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO users (
+          id, name, email, password_salt, password_hash, email_verified,
+          account_status, plan, role, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 0, 'active', ?, 'learner', ?, ?)`
+      ).bind(userId, name, email, salt, passwordHash, plan, nowIso, nowIso),
+      c.env.DB.prepare(
+        `INSERT INTO learner_profiles (
+          user_id, preferred_ui_language, explanation_language, self_estimated_level,
+          primary_goal, daily_time_goal_minutes, spaced_repetition_preset,
+          store_mic_recordings, log_ai_evaluations, privacy_consent_updated_at,
+          onboarding_completed, diagnostic_completed, updated_at
+        ) VALUES (?, 'en', 'bn', 'A2', 'daily_speaking', 15, 'standard', 1, 1, ?, 0, 0, ?)`
+      ).bind(userId, nowIso, nowIso),
+    ]);
+  } catch (err) {
+    if (isSqliteUniqueEmailError(err)) {
+      return c.json(
+        { error: 'An account with this email already exists.', code: 'EMAIL_EXISTS' },
+        409
+      );
+    }
+    throw err;
+  }
 
   const sessionId = generateRandomId('ses');
   const iat = Math.floor(Date.now() / 1000);
@@ -812,7 +979,7 @@ app.post('/api/v1/auth/register', async (c) => {
     .run();
 
   const otpDelivery = await issueOtpAndSend(c.env, { id: userId, name, email });
-  setSessionCookie(c, jwt);
+  setSessionCookie(c, jwt, SESSION_TTL_SECONDS);
 
   const authUser: AuthUserContext = {
     id: userId,
@@ -832,14 +999,27 @@ app.post('/api/v1/auth/register', async (c) => {
 
 app.post('/api/v1/auth/login', async (c) => {
   if (!(await checkRateLimit(c, 'auth_login', 15))) {
-    return c.json({ error: 'Too many login attempts. Please wait a minute.' }, 429);
+    c.header('Retry-After', '60');
+    return c.json(
+      {
+        error: 'Too many login attempts. Please wait a minute.',
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: 60,
+      },
+      429
+    );
   }
 
-  const body = (await c.req.json().catch(() => ({}))) as { email?: string; password?: string };
+  const body = (await c.req.json().catch(() => ({}))) as {
+    email?: string;
+    password?: string;
+    rememberMe?: boolean;
+  };
   const email = (body.email || '').trim().toLowerCase();
   const password = body.password || '';
-  if (!email || !password) {
-    return c.json({ error: 'Email and password are required.' }, 400);
+  const rememberMe = body.rememberMe !== false;
+  if (!isValidEmailAddress(email) || !password) {
+    return c.json({ error: 'Valid email and password are required.', code: 'INVALID_INPUT' }, 400);
   }
 
   const lockout = await checkAccountLockout(c.env, 'learner', email);
@@ -887,10 +1067,13 @@ app.post('/api/v1/auth/login', async (c) => {
         429
       );
     }
-    return c.json({ error: 'Invalid email or password.' }, 401);
+    return c.json({ error: 'Invalid email or password.', code: 'INVALID_CREDENTIALS' }, 401);
   }
   if (userRow.account_status === 'suspended') {
-    return c.json({ error: 'This account has been suspended by an administrator.' }, 403);
+    return c.json(
+      { error: 'This account has been suspended by an administrator.', code: 'ACCOUNT_SUSPENDED' },
+      403
+    );
   }
 
   const valid = await verifyPasswordPbkdf2(password, userRow.password_salt, userRow.password_hash);
@@ -907,15 +1090,16 @@ app.post('/api/v1/auth/login', async (c) => {
         429
       );
     }
-    return c.json({ error: 'Invalid email or password.' }, 401);
+    return c.json({ error: 'Invalid email or password.', code: 'INVALID_CREDENTIALS' }, 401);
   }
 
   await clearFailedLogin(c.env, 'learner', email);
 
   const nowIso = new Date().toISOString();
   const sessionId = generateRandomId('ses');
+  const ttlSeconds = rememberMe ? SESSION_TTL_SECONDS : SESSION_SHORT_TTL_SECONDS;
   const iat = Math.floor(Date.now() / 1000);
-  const exp = iat + SESSION_TTL_SECONDS;
+  const exp = iat + ttlSeconds;
   const jwt = await signSessionJwt(
     { sub: userRow.id, sid: sessionId, email: userRow.email, role: userRow.role, iat, exp },
     getJwtSecret(c.env)
@@ -934,7 +1118,7 @@ app.post('/api/v1/auth/login', async (c) => {
     )
     .run();
 
-  setSessionCookie(c, jwt);
+  setSessionCookie(c, jwt, ttlSeconds);
   const authUser: AuthUserContext = {
     id: userRow.id,
     name: userRow.name,
@@ -970,13 +1154,40 @@ app.get('/api/v1/auth/me', async (c) => {
 });
 
 app.post('/api/v1/auth/verify-email', async (c) => {
+  if (!(await checkRateLimit(c, 'auth_verify_otp', 15))) {
+    c.header('Retry-After', '60');
+    return c.json(
+      {
+        error: 'Too many verification attempts. Please wait a minute and try again.',
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: 60,
+      },
+      429
+    );
+  }
+
   const auth = await requireAuth(c);
   if (auth instanceof Response) return auth;
+
+  if (!(await checkEmailRateLimit(c, 'auth_verify_otp', auth.email, 10))) {
+    c.header('Retry-After', '60');
+    return c.json(
+      {
+        error: 'Too many verification attempts for this email. Please wait a minute.',
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: 60,
+      },
+      429
+    );
+  }
 
   const body = (await c.req.json().catch(() => ({}))) as { code?: string };
   const code = (body.code || '').replace(/\D/g, '').slice(0, 6);
   if (code.length !== 6) {
-    return c.json({ error: 'Please enter the 6-digit verification code.' }, 400);
+    return c.json(
+      { error: 'Please enter the 6-digit verification code.', code: 'INVALID_FORMAT' },
+      400
+    );
   }
 
   const tokenRow = await c.env.DB.prepare(
@@ -995,18 +1206,33 @@ app.post('/api/v1/auth/verify-email', async (c) => {
       consumed_at: string | null;
     }>();
 
-  if (!tokenRow || tokenRow.consumed_at) {
-    return c.json({ error: 'No active verification code. Please request a new code.' }, 400);
+  if (!tokenRow || tokenRow.consumed_at || tokenRow.email.toLowerCase() !== auth.email.toLowerCase()) {
+    return c.json(
+      { error: 'No active verification code. Please request a new code.', code: 'NO_ACTIVE_TOKEN' },
+      400
+    );
   }
   if (Date.now() > Date.parse(tokenRow.expires_at)) {
-    return c.json({ error: 'Verification code expired. Please resend a new code.' }, 400);
+    return c.json(
+      {
+        error: 'Verification code expired (5-minute limit). Please resend a new code.',
+        code: 'OTP_EXPIRED',
+      },
+      400
+    );
   }
   if (tokenRow.attempts >= OTP_MAX_ATTEMPTS) {
-    return c.json({ error: 'Maximum verification attempts reached. Request a new code.' }, 429);
+    return c.json(
+      {
+        error: 'Maximum 5 verification attempts reached. Please request a new code.',
+        code: 'OTP_MAX_ATTEMPTS',
+      },
+      429
+    );
   }
 
   const submittedHash = await hashOtp(tokenRow.email, code);
-  if (submittedHash !== tokenRow.otp_hash) {
+  if (!timingSafeHexEqual(submittedHash, tokenRow.otp_hash)) {
     await c.env.DB.prepare(
       `UPDATE email_verification_tokens SET attempts = attempts + 1 WHERE id = ?`
     )
@@ -1014,7 +1240,14 @@ app.post('/api/v1/auth/verify-email', async (c) => {
       .run();
     const left = Math.max(0, OTP_MAX_ATTEMPTS - (tokenRow.attempts + 1));
     return c.json(
-      { error: `Incorrect verification code. ${left} attempt(s) remaining.` },
+      {
+        error:
+          left > 0
+            ? `Incorrect verification code. ${left} attempt(s) remaining.`
+            : 'Incorrect verification code. Maximum 5 attempts reached — please request a new code.',
+        code: left > 0 ? 'OTP_INVALID' : 'OTP_MAX_ATTEMPTS',
+        remainingAttempts: left,
+      },
       400
     );
   }
@@ -1022,8 +1255,8 @@ app.post('/api/v1/auth/verify-email', async (c) => {
   const nowIso = new Date().toISOString();
   await c.env.DB.batch([
     c.env.DB.prepare(
-      `UPDATE email_verification_tokens SET consumed_at = ? WHERE id = ?`
-    ).bind(nowIso, tokenRow.id),
+      `UPDATE email_verification_tokens SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL`
+    ).bind(nowIso, auth.id),
     c.env.DB.prepare(
       `UPDATE users SET email_verified = 1, updated_at = ? WHERE id = ?`
     ).bind(nowIso, auth.id),
@@ -1055,19 +1288,77 @@ app.post('/api/v1/auth/verify-email', async (c) => {
 });
 
 app.post('/api/v1/auth/resend-otp', async (c) => {
+  if (!(await checkRateLimit(c, 'auth_resend_otp', 10))) {
+    c.header('Retry-After', '60');
+    return c.json(
+      {
+        error: 'Too many OTP requests from this network. Please wait a minute.',
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: 60,
+      },
+      429
+    );
+  }
+
   const auth = await requireAuth(c);
   if (auth instanceof Response) return auth;
+
+  if (auth.emailVerified) {
+    return c.json(
+      { error: 'This email address is already verified.', code: 'ALREADY_VERIFIED' },
+      400
+    );
+  }
 
   const kv = c.env.LINGUAVERSE_KV ?? c.env.RATE_LIMIT_KV;
   if (kv) {
     const readyIso = await kv.get(`otp_cd:${auth.id}`);
     if (readyIso && Date.now() < Date.parse(readyIso)) {
-      const waitSec = Math.ceil((Date.parse(readyIso) - Date.now()) / 1000);
+      const waitSec = Math.max(1, Math.ceil((Date.parse(readyIso) - Date.now()) / 1000));
+      c.header('Retry-After', String(waitSec));
       return c.json(
-        { error: `Please wait ${waitSec} seconds before requesting another code.` },
+        {
+          error: `Please wait ${waitSec} seconds before requesting another code.`,
+          code: 'OTP_COOLDOWN',
+          retryAfterSeconds: waitSec,
+        },
         429
       );
     }
+  } else {
+    const latest = await c.env.DB.prepare(
+      `SELECT created_at FROM email_verification_tokens WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`
+    )
+      .bind(auth.id)
+      .first<{ created_at: string }>();
+    if (latest) {
+      const waitMs = Date.parse(latest.created_at) + OTP_RESEND_COOLDOWN_MS - Date.now();
+      if (waitMs > 0) {
+        const waitSec = Math.max(1, Math.ceil(waitMs / 1000));
+        c.header('Retry-After', String(waitSec));
+        return c.json(
+          {
+            error: `Please wait ${waitSec} seconds before requesting another code.`,
+            code: 'OTP_COOLDOWN',
+            retryAfterSeconds: waitSec,
+          },
+          429
+        );
+      }
+    }
+  }
+
+  const hourlyQuota = await checkHourlyEmailOtpQuota(c.env, auth.email);
+  if (!hourlyQuota.allowed) {
+    c.header('Retry-After', String(hourlyQuota.retryAfterSeconds));
+    return c.json(
+      {
+        error: `Maximum 5 verification codes per hour reached for this email. Please try again in ${Math.ceil(hourlyQuota.retryAfterSeconds / 60)} minute(s).`,
+        code: 'OTP_HOURLY_LIMIT',
+        retryAfterSeconds: hourlyQuota.retryAfterSeconds,
+      },
+      429
+    );
   }
 
   const delivery = await issueOtpAndSend(c.env, {
@@ -1076,6 +1367,145 @@ app.post('/api/v1/auth/resend-otp', async (c) => {
     email: auth.email,
   });
   return c.json(delivery);
+});
+
+app.post('/api/v1/auth/change-email', async (c) => {
+  if (!(await checkRateLimit(c, 'auth_change_email', 8))) {
+    c.header('Retry-After', '60');
+    return c.json(
+      {
+        error: 'Too many email change requests. Please wait a minute.',
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: 60,
+      },
+      429
+    );
+  }
+
+  const auth = await requireAuth(c);
+  if (auth instanceof Response) return auth;
+
+  if (auth.emailVerified) {
+    return c.json(
+      {
+        error: 'Email address is already verified and cannot be changed from this screen.',
+        code: 'ALREADY_VERIFIED',
+      },
+      400
+    );
+  }
+
+  const body = (await c.req.json().catch(() => ({}))) as { newEmail?: string; email?: string };
+  const nextEmail = (body.newEmail || body.email || '').trim().toLowerCase();
+  if (!isValidEmailAddress(nextEmail)) {
+    return c.json(
+      { error: 'Please enter a valid email address.', code: 'INVALID_EMAIL' },
+      400
+    );
+  }
+  if (nextEmail === auth.email.toLowerCase()) {
+    return c.json(
+      { error: 'Please enter a different email address than your current one.', code: 'SAME_EMAIL' },
+      400
+    );
+  }
+
+  const existing = await c.env.DB.prepare(
+    `SELECT id FROM users WHERE email = ? AND id != ? LIMIT 1`
+  )
+    .bind(nextEmail, auth.id)
+    .first();
+  if (existing) {
+    return c.json(
+      { error: 'An account with this email already exists.', code: 'EMAIL_EXISTS' },
+      409
+    );
+  }
+
+  const hourlyQuota = await checkHourlyEmailOtpQuota(c.env, nextEmail);
+  if (!hourlyQuota.allowed) {
+    c.header('Retry-After', String(hourlyQuota.retryAfterSeconds));
+    return c.json(
+      {
+        error: `Maximum 5 verification codes per hour reached for this email. Please wait before trying again.`,
+        code: 'OTP_HOURLY_LIMIT',
+        retryAfterSeconds: hourlyQuota.retryAfterSeconds,
+      },
+      429
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const iat = Math.floor(Date.now() / 1000);
+  const exp = iat + SESSION_TTL_SECONDS;
+  const refreshedJwt = await signSessionJwt(
+    { sub: auth.id, sid: auth.sessionId, email: nextEmail, role: auth.role, iat, exp },
+    getJwtSecret(c.env)
+  );
+
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE users SET email = ?, updated_at = ? WHERE id = ?`).bind(
+        nextEmail,
+        nowIso,
+        auth.id
+      ),
+      c.env.DB.prepare(
+        `UPDATE email_verification_tokens SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL`
+      ).bind(nowIso, auth.id),
+      c.env.DB.prepare(`UPDATE sessions SET token_hash = ? WHERE id = ?`).bind(
+        await sha256Hex(refreshedJwt),
+        auth.sessionId
+      ),
+    ]);
+  } catch (err) {
+    if (isSqliteUniqueEmailError(err)) {
+      return c.json(
+        { error: 'An account with this email already exists.', code: 'EMAIL_EXISTS' },
+        409
+      );
+    }
+    throw err;
+  }
+
+  const otpDelivery = await issueOtpAndSend(c.env, {
+    id: auth.id,
+    name: auth.name,
+    email: nextEmail,
+  });
+
+  setSessionCookie(c, refreshedJwt, SESSION_TTL_SECONDS);
+
+  await writeAuditLog(c.env, {
+    actorUserId: auth.id,
+    actorEmail: nextEmail,
+    actorRole: auth.role,
+    action: 'auth.pending_email_changed',
+    resourceType: 'email_verification',
+    resourceId: auth.id,
+    summaryEn: `Updated unverified account email from ${auth.email} to ${nextEmail} and issued a new OTP.`,
+    summaryBn: `অযাচাইকৃত অ্যাকাউন্টের ইমেইল ${auth.email} থেকে ${nextEmail}-এ পরিবর্তন করে নতুন OTP পাঠানো হয়েছে।`,
+  });
+
+  return c.json({
+    user: {
+      id: auth.id,
+      name: auth.name,
+      email: nextEmail,
+      plan: auth.plan,
+      role: auth.role,
+      emailVerified: false,
+      accountStatus: auth.accountStatus,
+      createdAt: auth.createdAt,
+    },
+    session: {
+      token: refreshedJwt,
+      userId: auth.id,
+      createdAt: nowIso,
+      expiresAt: new Date(exp * 1000).toISOString(),
+    },
+    otpDelivery,
+  });
 });
 
 // ============================================================================
@@ -1219,6 +1649,20 @@ app.post('/api/v1/learners/:userId/recordings', async (c) => {
     return c.json(
       { error: validation.error },
       validation.status as 400 | 403 | 413 | 415
+    );
+  }
+
+  const magicCheck = verifyAudioMagicBytes(
+    new Uint8Array(arrayBuffer),
+    validation.normalizedMime
+  );
+  if (!magicCheck.ok) {
+    return c.json(
+      {
+        error: magicCheck.error || 'Uploaded audio file does not match a valid audio signature.',
+        code: magicCheck.code || 'UNSUPPORTED_AUDIO_SIGNATURE',
+      },
+      415
     );
   }
 
@@ -1664,19 +2108,29 @@ app.get('/api/v1/admin/users', async (c) => {
     .bind(...bindValues)
     .all<Record<string, unknown>>();
 
-  const mapped = res.results.map((r) => ({
-    id: String(r.id),
-    name: String(r.name),
-    email: String(r.email),
-    role: String(r.role) as WorkerAdminRole,
-    plan: String(r.plan),
-    emailVerified: Boolean(r.email_verified),
-    accountStatus: String(r.account_status || 'active'),
-    lessonsCompleted: Number(r.lessons_completed || 0),
-    speakingSessions: Number(r.speaking_sessions || 0),
-    activeMistakes: Number(r.active_mistakes || 0),
-    createdAt: String(r.created_at),
-  }));
+  const extRolesRes = await c.env.DB.prepare(
+    `SELECT user_id, extended_role FROM user_extended_roles`
+  )
+    .all<{ user_id: string; extended_role: WorkerAdminRole }>()
+    .catch(() => ({ results: [] as Array<{ user_id: string; extended_role: WorkerAdminRole }> }));
+  const extRoleMap = new Map(extRolesRes.results.map((r) => [r.user_id, r.extended_role]));
+
+  const mapped = res.results.map((r) => {
+    const uid = String(r.id);
+    return {
+      id: uid,
+      name: String(r.name),
+      email: String(r.email),
+      role: (extRoleMap.get(uid) ?? String(r.role)) as WorkerAdminRole,
+      plan: String(r.plan),
+      emailVerified: Boolean(r.email_verified),
+      accountStatus: String(r.account_status || 'active'),
+      lessonsCompleted: Number(r.lessons_completed || 0),
+      speakingSessions: Number(r.speaking_sessions || 0),
+      activeMistakes: Number(r.active_mistakes || 0),
+      createdAt: String(r.created_at),
+    };
+  });
 
   return c.json(mapped);
 });
@@ -1684,7 +2138,11 @@ app.get('/api/v1/admin/users', async (c) => {
 const VALID_WORKER_USER_ROLES = new Set<WorkerAdminRole>([
   'learner',
   'moderator',
+  'support_agent',
+  'finance_manager',
+  'compliance_auditor',
   'content_manager',
+  'learning_manager',
   'ai_ops',
   'admin',
   'super_admin',
@@ -1720,7 +2178,13 @@ app.patch('/api/v1/admin/users/:targetUserId', async (c) => {
     .first<Record<string, unknown>>();
   if (!target) return c.json({ error: 'Target user not found.' }, 404);
 
-  const currentRole = String(target.role) as WorkerAdminRole;
+  const extCurrent = await c.env.DB.prepare(
+    `SELECT extended_role FROM user_extended_roles WHERE user_id = ? LIMIT 1`
+  )
+    .bind(targetUserId)
+    .first<{ extended_role: WorkerAdminRole }>()
+    .catch(() => null);
+  const currentRole = (extCurrent?.extended_role ?? String(target.role)) as WorkerAdminRole;
 
   // Prevent vertical privilege escalation and unauthorized super_admin modifications
   if (admin.role !== 'super_admin') {
@@ -1758,16 +2222,48 @@ app.patch('/api/v1/admin/users/:targetUserId', async (c) => {
         : 0
       : Number(target.email_verified || 0);
 
+  const EXTENDED_ROLES = new Set<WorkerAdminRole>([
+    'learning_manager',
+    'support_agent',
+    'finance_manager',
+    'compliance_auditor',
+  ]);
+  const isExtendedNext = EXTENDED_ROLES.has(nextRole);
+  const baseDbRole: WorkerAdminRole = isExtendedNext
+    ? nextRole === 'learning_manager'
+      ? 'content_manager'
+      : 'moderator'
+    : nextRole;
+  const nowIso = new Date().toISOString();
+
   await c.env.DB.prepare(
     `UPDATE users SET role = ?, account_status = ?, email_verified = ?, updated_at = ? WHERE id = ?`
   )
-    .bind(nextRole, nextStatus, nextVerified, new Date().toISOString(), targetUserId)
+    .bind(baseDbRole, nextStatus, nextVerified, nowIso, targetUserId)
     .run();
+
+  if (isExtendedNext) {
+    await c.env.DB.prepare(
+      `INSERT INTO user_extended_roles (user_id, extended_role, assigned_by, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         extended_role = excluded.extended_role,
+         assigned_by = excluded.assigned_by,
+         updated_at = excluded.updated_at`
+    )
+      .bind(targetUserId, nextRole, admin.email, nowIso)
+      .run();
+  } else {
+    await c.env.DB.prepare(`DELETE FROM user_extended_roles WHERE user_id = ?`)
+      .bind(targetUserId)
+      .run()
+      .catch(() => null);
+  }
 
   const demotedToLearner = currentRole !== 'learner' && nextRole === 'learner';
   if (nextStatus === 'suspended' || demotedToLearner) {
     await c.env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`)
-      .bind(new Date().toISOString(), targetUserId)
+      .bind(nowIso, targetUserId)
       .run();
   }
 
@@ -2638,6 +3134,7 @@ export async function runWorkerScheduledMaintenance(
   purgedTokens: number;
   purgedAudioAssets: number;
   remindersCreated: number;
+  publishedScheduledItems: number;
 }> {
   const nowMs = Date.parse(nowIso) || Date.now();
   const retentionDays = Math.max(1, Number(env.AUDIO_RETENTION_DAYS || 30));
@@ -2730,11 +3227,16 @@ export async function runWorkerScheduledMaintenance(
     }
   }
 
+  const publishedScheduledItems = await publishDueScheduledPipelineItems(env, nowIso).catch(
+    () => 0
+  );
+
   return {
     purgedSessions: Number(expiredSessions?.cnt || 0),
     purgedTokens: Number(expiredOtps?.cnt || 0) + Number(expiredResets?.cnt || 0),
     purgedAudioAssets: staleAudio.results.length,
     remindersCreated,
+    publishedScheduledItems,
   };
 }
 
@@ -2753,6 +3255,8 @@ registerLearnerPersistenceRoutes(app, routeDeps);
 registerParts06To12Routes(app, routeDeps);
 registerP3CommunityVocabBillingRoutes(app, routeDeps);
 registerWorkerPrd61Routes(app, routeDeps);
+registerWorkerPrd90Routes(app, routeDeps);
+registerWorkerAdminEnterpriseRoutes(app, routeDeps);
 
 export default {
   fetch: app.fetch,

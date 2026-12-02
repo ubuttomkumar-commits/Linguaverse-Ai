@@ -3,9 +3,12 @@ import {
   Activity,
   CheckCircle2,
   Cpu,
+  History,
   KeyRound,
   Loader2,
+  Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   ShieldCheck,
   Terminal,
@@ -17,12 +20,18 @@ import {
   type ProviderId,
   type ProviderStatusView,
 } from '../../domain/aiProviderRegistry';
+import type { PromptVersionRecord } from '../../domain/adminEnterpriseOpsEngine';
 import {
   checkAdminProviderHealth,
   fetchAdminAiProviders,
   rotateAdminProviderKey,
   updateAdminAiRuntimeConfig,
 } from '../../services/prd61Api';
+import {
+  activateAdminPromptVersion,
+  createAdminPromptVersion,
+  fetchAdminPromptVersions,
+} from '../../services/adminEnterpriseApi';
 
 export function AdminAiProvidersTab({
   lang,
@@ -53,15 +62,27 @@ export function AdminAiProvidersTab({
   const [secretDraft, setSecretDraft] = useState('');
   const [busyProviderId, setBusyProviderId] = useState<ProviderId | null>(null);
 
+  // Versioned System Prompt Governance State
+  const [prompts, setPrompts] = useState<PromptVersionRecord[]>([]);
+  const [promptKey, setPromptKey] = useState('speaking_evaluate');
+  const [promptVersion, setPromptVersion] = useState('');
+  const [promptText, setPromptText] = useState('');
+  const [promptNotes, setPromptNotes] = useState('');
+  const [savingPrompt, setSavingPrompt] = useState(false);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchAdminAiProviders();
+      const [res, promptRes] = await Promise.all([
+        fetchAdminAiProviders(),
+        fetchAdminPromptVersions().catch(() => ({ ok: true, prompts: [] as PromptVersionRecord[] })),
+      ]);
       setRuntimeConfig(res.runtimeConfig);
       setProviders(res.providers);
       setSupportedModels(res.supportedModels);
       setGuidance(res.productionSecretGuidance);
+      setPrompts(promptRes.prompts);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load AI & provider settings.');
     } finally {
@@ -72,6 +93,47 @@ export function AdminAiProvidersTab({
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const handleCreatePrompt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPrompt(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await createAdminPromptVersion({
+        promptKey,
+        version: promptVersion,
+        systemPrompt: promptText,
+        modelTarget: runtimeConfig.primaryModel,
+        notes: promptNotes,
+        activateNow: true,
+      });
+      setPrompts(res.prompts);
+      setPromptVersion('');
+      setPromptText('');
+      setPromptNotes('');
+      setNotice(`Published & activated prompt "${res.prompt.promptKey}" (${res.prompt.version}).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create prompt version.');
+    } finally {
+      setSavingPrompt(false);
+    }
+  };
+
+  const handleActivatePrompt = async (item: PromptVersionRecord) => {
+    setSavingPrompt(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await activateAdminPromptVersion(item.id);
+      setPrompts(res.prompts);
+      setNotice(`Rolled back / activated "${item.promptKey}" to version "${item.version}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to activate prompt version.');
+    } finally {
+      setSavingPrompt(false);
+    }
+  };
 
   const handleSaveRuntime = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -508,6 +570,111 @@ export function AdminAiProvidersTab({
               );
             })}
           </div>
+
+          {/* Versioned System Prompt Governance & 1-Click Rollback */}
+          <section
+            data-testid="admin-prompt-governance"
+            className="space-y-4 rounded-2xl border border-slate-800 bg-[#0B122C]/85 p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="inline-flex items-center gap-2 text-sm font-bold text-white">
+                  <History className="h-4 w-4 text-sky-400" aria-hidden="true" />
+                  <span>Versioned System Prompts & 1-Click Rollback</span>
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Publish audited prompt updates per task and roll back instantly without redeploying code.
+                </p>
+              </div>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                {prompts.length} version{prompts.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {prompts.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-slate-800 bg-[#060B1E] p-3.5 text-xs space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-semibold text-white">{item.promptKey}</span>
+                      <span className="font-mono text-sky-300">{item.version}</span>
+                      <span className="font-mono text-[11px] text-slate-400">{item.modelTarget}</span>
+                      {item.isActive && (
+                        <span className="rounded border border-emerald-500/40 bg-emerald-950/30 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                          ACTIVE
+                        </span>
+                      )}
+                    </div>
+                    {!item.isActive && (
+                      <button
+                        type="button"
+                        disabled={savingPrompt}
+                        onClick={() => void handleActivatePrompt(item)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-sky-500/50 bg-sky-950/30 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-950/50 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        <span>Activate / Rollback</span>
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-slate-300">{item.systemPrompt}</p>
+                  <p className="text-[11px] text-slate-500">
+                    {item.notes || 'No changelog note'} · by {item.createdBy}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <form onSubmit={handleCreatePrompt} className="grid grid-cols-1 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-3 text-xs">
+              <select
+                value={promptKey}
+                onChange={(e) => setPromptKey(e.target.value)}
+                className="rounded-lg border border-slate-700 bg-[#060B1E] px-3 py-2 text-white"
+              >
+                <option value="speaking_evaluate">speaking_evaluate</option>
+                <option value="transfer_evaluate">transfer_evaluate</option>
+                <option value="landing_analyze">landing_analyze</option>
+                <option value="mistake_coach">mistake_coach</option>
+                <option value="academy_assist">academy_assist</option>
+              </select>
+              <input
+                type="text"
+                required
+                value={promptVersion}
+                onChange={(e) => setPromptVersion(e.target.value)}
+                placeholder="Version tag (e.g. speaking-eval-v3.3)"
+                className="rounded-lg border border-slate-700 bg-[#060B1E] px-3 py-2 text-white"
+              />
+              <input
+                type="text"
+                value={promptNotes}
+                onChange={(e) => setPromptNotes(e.target.value)}
+                placeholder="Changelog note"
+                className="rounded-lg border border-slate-700 bg-[#060B1E] px-3 py-2 text-white"
+              />
+              <textarea
+                required
+                rows={2}
+                value={promptText}
+                onChange={(e) => setPromptText(e.target.value)}
+                placeholder="System prompt instruction (min 15 chars)"
+                className="rounded-lg border border-slate-700 bg-[#060B1E] px-3 py-2 text-white sm:col-span-3"
+              />
+              <div className="sm:col-span-3 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingPrompt}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{savingPrompt ? 'Publishing...' : 'Publish New Prompt Version'}</span>
+                </button>
+              </div>
+            </form>
+          </section>
         </>
       )}
     </div>
