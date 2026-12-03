@@ -8,6 +8,10 @@ import type {
   EnterpriseConfigSection,
   PromptVersionRecord,
 } from '../domain/adminEnterpriseOpsEngine';
+import type {
+  AdminMfaStatus,
+  ProductionShieldReport,
+} from '../domain/productionShieldEngine';
 
 async function enterpriseFetchJson<T>(
   path: string,
@@ -123,4 +127,43 @@ export async function activateAdminPromptVersion(promptId: string): Promise<{
       body: {},
     }
   );
+}
+
+export async function fetchAdminSecurityShieldStatus(): Promise<{
+  ok: boolean;
+  report: ProductionShieldReport;
+}> {
+  return enterpriseFetchJson('/api/v1/admin/security-shield/status');
+}
+
+export async function setupAdminMfa(): Promise<{
+  ok: boolean;
+  secretBase32: string;
+  otpauthUri: string;
+  recoveryCodes: string[];
+}> {
+  return enterpriseFetchJson('/api/v1/admin/mfa/setup', {
+    method: 'POST',
+    body: {},
+  });
+}
+
+export async function verifyAdminMfa(code: string): Promise<{
+  ok: boolean;
+  mfa: AdminMfaStatus;
+}> {
+  return enterpriseFetchJson('/api/v1/admin/mfa/verify', {
+    method: 'POST',
+    body: { code },
+  });
+}
+
+export async function disableAdminMfa(code: string): Promise<{
+  ok: boolean;
+  mfa: AdminMfaStatus;
+}> {
+  return enterpriseFetchJson('/api/v1/admin/mfa/disable', {
+    method: 'POST',
+    body: { code },
+  });
 }

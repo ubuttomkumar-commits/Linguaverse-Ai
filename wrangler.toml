@@ -71,6 +71,7 @@ SPEAKING_PROMPT_VERSION = "speaking-eval-v5.0"
 TRANSFER_PROMPT_VERSION = "transfer-rubric-v5.1"
 AUDIO_RETENTION_DAYS = "14"
 RATE_LIMIT_REQUESTS_PER_MINUTE = "30"
+CORS_ALLOWED_ORIGIN = "https://staging.linguaverse-web-1s7.pages.dev,https://staging.linguaverse-admin.pages.dev,https://linguaverse-web-1s7.pages.dev,https://linguaverse-admin.pages.dev"
 EMAIL_FROM = "LINGUAVERSE AI Staging <noreply@linguaverse.ai>"
 
 [[env.staging.d1_databases]]
@@ -127,6 +128,7 @@ SPEAKING_PROMPT_VERSION = "speaking-eval-v5.0"
 TRANSFER_PROMPT_VERSION = "transfer-rubric-v5.1"
 AUDIO_RETENTION_DAYS = "30"
 RATE_LIMIT_REQUESTS_PER_MINUTE = "25"
+CORS_ALLOWED_ORIGIN = "https://linguaverse-web-1s7.pages.dev,https://linguaverse-admin.pages.dev"
 EMAIL_FROM = "LINGUAVERSE AI <noreply@linguaverse.ai>"
 
 [[env.production.d1_databases]]

@@ -39,6 +39,7 @@ export default defineConfig(({command}) => {
     },
     build: {
       target: 'es2022',
+      sourcemap: false,
       cssCodeSplit: true,
       rolldownOptions: {
         output: {

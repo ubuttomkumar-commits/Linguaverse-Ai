@@ -22,7 +22,16 @@ import {
   MULTI_LANGUAGE_ZERO_TRACKS,
   type ZeroStartTargetLangCode,
 } from '../../domain/multiLanguageZeroStartEngine';
-import { fetchFreshTodayFeed } from '../../services/prd90Api';
+import {
+  selectFreshUnseenSentences,
+  type FreshSentenceItem,
+  type InfiniteTargetLang,
+} from '../../domain/infiniteContentEngine';
+import {
+  fetchFreshSentences,
+  fetchFreshTodayFeed,
+  markFreshContentSeen,
+} from '../../services/prd90Api';
 import { addVocabularyCard } from '../../services/p3Api';
 import { playCorrectChime, playTapPop } from '../../utils/soundFx';
 
@@ -51,6 +60,42 @@ export function FreshTodayFeedWidget({
   const [savedVocabIds, setSavedVocabIds] = useState<Record<string, boolean>>({});
   const [savingVocabId, setSavingVocabId] = useState<string | null>(null);
   const [pickedReplyId, setPickedReplyId] = useState<string | null>(null);
+  const [freshSentence, setFreshSentence] = useState<FreshSentenceItem | null>(
+    () => selectFreshUnseenSentences({ targetLang: safeInitial as InfiniteTargetLang, count: 1 }).items[0] ?? null
+  );
+  const [rotatingSentence, setRotatingSentence] = useState(false);
+
+  const loadFreshSentence = useCallback(
+    async (code: ZeroStartTargetLangCode, markPreviousHash?: string) => {
+      setRotatingSentence(true);
+      try {
+        if (markPreviousHash) {
+          await markFreshContentSeen([markPreviousHash]).catch(() => {});
+        }
+        const res = await fetchFreshSentences({
+          targetLang: code as InfiniteTargetLang,
+          count: 1,
+          refresh: Boolean(markPreviousHash),
+        });
+        if (res.items && res.items.length > 0) {
+          setFreshSentence(res.items[0]);
+          return;
+        }
+      } catch {
+        // Fallback to local deduplicated sentence pool
+      } finally {
+        setRotatingSentence(false);
+      }
+      const fallback = selectFreshUnseenSentences({
+        targetLang: code as InfiniteTargetLang,
+        excludeHashes: markPreviousHash ? [markPreviousHash] : [],
+        count: 1,
+        seed: `${code}:${Date.now()}`,
+      });
+      setFreshSentence(fallback.items[0] ?? null);
+    },
+    []
+  );
 
   const loadFeed = useCallback(async (code: ZeroStartTargetLangCode) => {
     setLoading(true);
@@ -66,7 +111,8 @@ export function FreshTodayFeedWidget({
 
   useEffect(() => {
     void loadFeed(targetLang);
-  }, [loadFeed, targetLang]);
+    void loadFreshSentence(targetLang);
+  }, [loadFeed, loadFreshSentence, targetLang]);
 
   const handleLanguageChange = (code: ZeroStartTargetLangCode) => {
     playTapPop();
@@ -366,6 +412,64 @@ export function FreshTodayFeedWidget({
           </div>
         </article>
       </div>
+
+      {/* Live Infinite Fresh Sentence Strip (Never Repeats Seen Sentences) */}
+      {freshSentence && (
+        <div
+          data-testid="dashboard-fresh-sentence-strip"
+          data-content-hash={freshSentence.contentHash}
+          className="mt-4 flex flex-col gap-3 rounded-xl border border-cyan-400/25 bg-[#070E24]/95 p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-cyan-300">
+              <span>
+                {lang === 'bn' ? 'অসীম ফ্রেশ বাক্য' : 'Auto-Fresh Sentence'} ·{' '}
+                {freshSentence.targetLang.toUpperCase()} · {freshSentence.cefr}
+              </span>
+              {freshSentence.idiomSpotlight && (
+                <span className="text-violet-300">· {freshSentence.idiomSpotlight}</span>
+              )}
+            </div>
+            <p className="text-sm font-bold text-white leading-snug">
+              “{freshSentence.targetText}”
+            </p>
+            <p className="text-xs text-slate-300">
+              {lang === 'bn' ? freshSentence.nativeGlossBn : freshSentence.nativeGlossEn}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => speakPhrase(freshSentence.targetText)}
+              aria-label="Listen to fresh sentence"
+              className="lv-tactile-btn inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-[#0A1330] px-3 py-2 text-xs font-semibold text-cyan-200 hover:border-cyan-400 cursor-pointer"
+            >
+              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{lang === 'bn' ? 'শুনুন' : 'Listen'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={rotatingSentence}
+              data-testid="dashboard-next-fresh-sentence-btn"
+              onClick={() => {
+                playTapPop();
+                void loadFreshSentence(targetLang, freshSentence.contentHash);
+              }}
+              className="lv-tactile-btn inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${rotatingSentence ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>{lang === 'bn' ? 'নতুন বাক্য আনুন' : 'Next Fresh Sentence'}</span>
+            </button>
+            <Link
+              to="/app/games"
+              className="lv-glow-cta inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap"
+            >
+              <span>{lang === 'bn' ? 'গেমে খেলুন' : 'Play Sprint'}</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

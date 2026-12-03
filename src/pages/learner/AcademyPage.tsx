@@ -21,11 +21,13 @@ import {
 } from 'lucide-react';
 import { LearnerShell } from '../../components/layout/LearnerShell';
 import { AcademyUniverseHero } from '../../components/academy/AcademyUniverseHero';
+import { CefrSkipAheadDrawer } from '../../components/academy/CefrSkipAheadDrawer';
 import { CourseArtworkCard } from '../../components/academy/CourseArtworkCard';
 import {
   WindingSkillTreePath,
   type SkillTreeNode,
 } from '../../components/academy/WindingSkillTreePath';
+import type { InfiniteCefrLevel } from '../../domain/infiniteContentEngine';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import { getAllCourses } from '../../domain/curriculumData';
@@ -114,6 +116,8 @@ export function AcademyPage() {
   );
   const [savingPreset, setSavingPreset] = useState(false);
   const [catalogTick, setCatalogTick] = useState(0);
+  const [skipAheadOpen, setSkipAheadOpen] = useState(false);
+  const [skipAheadNotice, setSkipAheadNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setAcademyState(readUserAcademyState(user?.id));
@@ -327,6 +331,61 @@ export function AcademyPage() {
           dueReviewCount={aggregateStats.dueReviewCount}
           averageMasteryPercent={aggregateStats.averageMasteryPercent}
           onExploreCourses={scrollToCatalog}
+        />
+
+        {/* 1a. Busuu-Grade 2-Minute CEFR Diagnostic Skip-Ahead Bar */}
+        <section
+          aria-label="CEFR Skip-Ahead Check"
+          className="lv-glass-stage flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+        >
+          <div className="min-w-0 space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-300">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {lang === 'bn'
+                  ? '২-মিনিট CEFR ডায়াগনস্টিক স্কিপ-অ্যাহেড (Pre-A1 → C1)'
+                  : '2-Minute CEFR Diagnostic Skip-Ahead (Pre-A1 → C1)'}
+              </span>
+            </div>
+            <p className="text-sm font-bold text-white">
+              {lang === 'bn'
+                ? 'আগেই বেসিক জানেন? সহজ লেসন স্কিপ করে সরাসরি আপনার সঠিক স্তর আনলক করুন।'
+                : 'Already know the basics? Verify your CEFR level in 2 minutes and skip straight ahead.'}
+            </p>
+            {skipAheadNotice && (
+              <p role="status" className="text-xs font-semibold text-emerald-300">
+                {skipAheadNotice}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            data-testid="academy-open-skip-ahead-btn"
+            onClick={() => setSkipAheadOpen(true)}
+            className="lv-glow-cta inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white whitespace-nowrap cursor-pointer"
+          >
+            <span>
+              {lang === 'bn' ? '২-মিনিট স্কিপ-অ্যাহেড শুরু করুন' : 'Start 2-Min Skip-Ahead'}
+            </span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </section>
+
+        <CefrSkipAheadDrawer
+          open={skipAheadOpen}
+          lang={lang}
+          currentLevel={profile?.selfEstimatedLevel}
+          onClose={() => setSkipAheadOpen(false)}
+          onApplyLevel={async (unlockedLevel: InfiniteCefrLevel) => {
+            await updateProfile({
+              selfEstimatedLevel: unlockedLevel === 'C2' ? 'C1' : unlockedLevel,
+            });
+            setSkipAheadNotice(
+              lang === 'bn'
+                ? `CEFR ${unlockedLevel} স্তর প্রোফাইলে আনলক ও সংরক্ষিত হয়েছে!`
+                : `CEFR ${unlockedLevel} placement unlocked & synced to your profile!`
+            );
+          }}
         />
 
         {/* 1b. Interactive Winding CEFR Skill-Tree Map */}

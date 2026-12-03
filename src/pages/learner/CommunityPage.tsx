@@ -3,11 +3,13 @@ import {
   AlertTriangle,
   Ban,
   Flag,
+  Languages,
   MessageSquare,
   Plus,
   Search,
   Send,
   Shield,
+  Sparkles,
   ThumbsUp,
   Trash2,
   Users,
@@ -16,7 +18,12 @@ import {
 import { LearnerShell } from '../../components/layout/LearnerShell';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
-import { playTapPop } from '../../utils/soundFx';
+import { playCorrectChime, playTapPop } from '../../utils/soundFx';
+import {
+  COMMUNITY_TOPIC_ROOMS,
+  analyzeLineByLineCorrection,
+  type InstantLineCorrectionResult,
+} from '../../domain/infiniteContentEngine';
 import {
   addCommunityCommentApi,
   blockCommunityUserApi,
@@ -50,9 +57,13 @@ export function CommunityPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Filters
+  // Filters & CEFR Topic-Locked Practice Lounge Rooms
   const [categoryFilter, setCategoryFilter] = useState<CommunityCategory | 'all'>('all');
+  const [selectedRoomId, setSelectedRoomId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [aiHelperByPostId, setAiHelperByPostId] = useState<
+    Record<string, InstantLineCorrectionResult | undefined>
+  >({});
 
   // Composer
   const [showComposer, setShowComposer] = useState(false);
@@ -260,6 +271,16 @@ export function CommunityPage() {
     if (cat === 'practice_challenge') return lang === 'bn' ? 'প্র্যাকটিস চ্যালেঞ্জ' : 'Practice Challenge';
     return lang === 'bn' ? 'আলোচনা' : 'Discussion';
   };
+
+  const activeTopicRoom =
+    COMMUNITY_TOPIC_ROOMS.find((room) => room.id === selectedRoomId) ?? COMMUNITY_TOPIC_ROOMS[0];
+
+  const visiblePosts = activeTopicRoom.tag
+    ? posts.filter((p) => {
+        const hay = `${p.title} ${p.body} ${p.tags.join(' ')}`.toLowerCase();
+        return hay.includes(activeTopicRoom.tag.toLowerCase());
+      })
+    : posts;
 
   return (
     <LearnerShell
@@ -501,6 +522,65 @@ export function CommunityPage() {
           </form>
         )}
 
+        {/* HelloTalk-Grade Safe CEFR Topic-Locked Practice Lounge */}
+        <section
+          aria-label="CEFR Topic-Locked Safe Practice Rooms"
+          data-testid="community-topic-rooms"
+          className="lv-glass-stage rounded-2xl p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+                {lang === 'bn'
+                  ? 'CEFR টপিক-লকড নিরাপদ প্র্যাকটিস লাউঞ্জ (DM বন্ধ)'
+                  : 'CEFR Topic-Locked Safe Practice Lounge (Zero Private DMs)'}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-300">
+                {lang === 'bn' ? activeTopicRoom.promptBn : activeTopicRoom.promptEn}
+              </p>
+            </div>
+            {activeTopicRoom.tag && !isRestricted && (
+              <button
+                type="button"
+                onClick={() => {
+                  playTapPop();
+                  setPostTags(activeTopicRoom.tag);
+                  setShowComposer(true);
+                }}
+                className="rounded-xl border border-cyan-400/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
+              >
+                {lang === 'bn'
+                  ? `+ #${activeTopicRoom.tag} রুমে পোস্ট করুন`
+                  : `+ Post in #${activeTopicRoom.tag}`}
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {COMMUNITY_TOPIC_ROOMS.map((room) => {
+              const selected = room.id === selectedRoomId;
+              return (
+                <button
+                  key={room.id}
+                  type="button"
+                  data-testid={`community-room-${room.id}`}
+                  onClick={() => {
+                    playTapPop();
+                    setSelectedRoomId(room.id);
+                  }}
+                  className={`rounded-xl border px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
+                    selected
+                      ? 'border-cyan-400 bg-cyan-500/15 font-semibold text-white'
+                      : 'border-slate-800 bg-[#070D24] text-slate-300 hover:border-slate-600'
+                  }`}
+                >
+                  <span className="font-mono text-[10px] text-cyan-300">{room.cefrRange}</span>{' '}
+                  · {lang === 'bn' ? room.titleBn : room.titleEn}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
         {/* Category Filter Tabs & Search */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-800 bg-[#070D24] p-1">
@@ -548,7 +628,7 @@ export function CommunityPage() {
           <div className="rounded-2xl border border-slate-800 bg-[#0B122C] p-8 text-center text-xs text-slate-400">
             {lang === 'bn' ? 'কমিউনিটি লোড হচ্ছে...' : 'Loading community discussions...'}
           </div>
-        ) : posts.length === 0 ? (
+        ) : visiblePosts.length === 0 ? (
           <div className="rounded-2xl border border-slate-800 bg-[#0B122C] p-8 text-center">
             <Users className="mx-auto h-7 w-7 text-slate-500" aria-hidden="true" />
             <h3 className="mt-3 font-portal text-base font-bold text-white">
@@ -562,7 +642,7 @@ export function CommunityPage() {
           </div>
         ) : (
           <div className="space-y-4">
-            {posts.map((post) => {
+            {visiblePosts.map((post) => {
               const currentActorId = viewerUserId ?? user?.id ?? '';
               const hasReacted = currentActorId
                 ? post.helpfulUserIds.includes(currentActorId)
@@ -637,8 +717,8 @@ export function CommunityPage() {
                     </p>
                   )}
 
-                  {/* Reactions & Comment Count */}
-                  <div className="flex items-center gap-4 border-t border-slate-800/80 pt-3 text-xs">
+                  {/* Reactions, Instant AI Line-by-Line Check & Comment Count */}
+                  <div className="flex flex-wrap items-center gap-4 border-t border-slate-800/80 pt-3 text-xs">
                     <button
                       type="button"
                       onClick={() => {
@@ -665,10 +745,89 @@ export function CommunityPage() {
                             : 'comments'}
                       </span>
                     </span>
+                    <button
+                      type="button"
+                      data-testid="community-ai-check-btn"
+                      onClick={() => {
+                        playCorrectChime(1);
+                        setAiHelperByPostId((prev) => ({
+                          ...prev,
+                          [post.id]: prev[post.id]
+                            ? undefined
+                            : analyzeLineByLineCorrection(post.body),
+                        }));
+                      }}
+                      className="inline-flex items-center gap-1.5 font-semibold text-violet-300 hover:text-violet-200 cursor-pointer"
+                    >
+                      <Languages className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {aiHelperByPostId[post.id]
+                          ? lang === 'bn'
+                            ? 'AI বিশ্লেষণ লুকান'
+                            : 'Hide AI Check'
+                          : lang === 'bn'
+                            ? 'তাৎক্ষণিক AI সংশোধন ও বাংলা টিপ'
+                            : 'Instant AI Line-by-Line Check'}
+                      </span>
+                    </button>
                     <span className="ml-auto font-mono text-[11px] text-slate-500">
                       BN → EN · Safe Room
                     </span>
                   </div>
+
+                  {/* Instant Line-by-Line AI Correction + Bilingual Helper Drawer */}
+                  {aiHelperByPostId[post.id] && (
+                    <div
+                      data-testid="community-ai-correction-card"
+                      className="rounded-xl border border-violet-500/35 bg-violet-950/25 p-3.5 text-xs space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-violet-200">
+                          <Sparkles className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                          {lang === 'bn'
+                            ? 'তাৎক্ষণিক AI লাইন-বাই-লাইন সংশোধন (বাংলা-L1 কোচ)'
+                            : 'Instant AI Line-by-Line Coach (Busuu/HelloTalk Engine)'}
+                        </span>
+                        {aiHelperByPostId[post.id]!.hasIssues && !isRestricted && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const check = aiHelperByPostId[post.id]!;
+                              const formatted = `Peer Fix — Original: "${check.original}" → Natural: "${check.naturalPhasing}" (${
+                                lang === 'bn' ? check.banglaExplanation : check.englishExplanation
+                              })`;
+                              setCommentDrafts((prev) => ({ ...prev, [post.id]: formatted }));
+                            }}
+                            className="font-semibold text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                          >
+                            {lang === 'bn' ? 'উত্তরে বসিয়ে দিন →' : 'Use as Peer Fix →'}
+                          </button>
+                        )}
+                      </div>
+                      {aiHelperByPostId[post.id]!.hasIssues ? (
+                        <div className="space-y-1.5">
+                          <div className="rounded-lg bg-rose-950/35 px-2.5 py-1.5 text-rose-200 line-through">
+                            {aiHelperByPostId[post.id]!.original}
+                          </div>
+                          <div className="rounded-lg bg-emerald-950/45 px-2.5 py-1.5 font-semibold text-emerald-200">
+                            {aiHelperByPostId[post.id]!.naturalPhasing}
+                          </div>
+                          <p className="text-slate-200">
+                            {aiHelperByPostId[post.id]!.englishExplanation}
+                          </p>
+                          <p className="text-cyan-200">
+                            {aiHelperByPostId[post.id]!.banglaExplanation}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="text-emerald-200">
+                          {lang === 'bn'
+                            ? aiHelperByPostId[post.id]!.banglaExplanation
+                            : aiHelperByPostId[post.id]!.englishExplanation}
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {/* Comments Thread with HelloTalk-Grade Peer-Fix Diff Cards */}
                   {post.comments.length > 0 && (
@@ -813,34 +972,53 @@ export function CommunityPage() {
                             }
                             className="lv-auth-input w-full rounded-lg px-2.5 py-1.5 text-xs text-white"
                           />
-                          <div className="flex justify-end gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <button
                               type="button"
-                              onClick={() => setCorrectionOpenPostId(null)}
-                              className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-300 cursor-pointer"
-                            >
-                              {lang === 'bn' ? 'বাতিল' : 'Cancel'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!correctionDraft.original.trim() || !correctionDraft.suggested.trim()}
                               onClick={() => {
-                                const formatted = [
-                                  `[Peer Correction] "${correctionDraft.original.trim()}" → "${correctionDraft.suggested.trim()}"`,
-                                  correctionDraft.reason.trim()
-                                    ? `Tip: ${correctionDraft.reason.trim()}`
-                                    : '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' — ');
-                                setCommentDrafts((prev) => ({ ...prev, [post.id]: formatted }));
-                                setCorrectionDraft({ original: '', suggested: '', reason: '' });
-                                setCorrectionOpenPostId(null);
+                                const sourceText =
+                                  correctionDraft.original.trim() || post.body.slice(0, 140);
+                                const ai = analyzeLineByLineCorrection(sourceText);
+                                playCorrectChime(1);
+                                setCorrectionDraft({
+                                  original: ai.original,
+                                  suggested: ai.naturalPhasing,
+                                  reason:
+                                    lang === 'bn' ? ai.banglaExplanation : ai.englishExplanation,
+                                });
                               }}
-                              className="rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-violet-400/40 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 cursor-pointer"
                             >
-                              {lang === 'bn' ? 'উত্তরে যোগ করুন' : 'Insert into Reply'}
+                              <Sparkles className="h-3 w-3" aria-hidden="true" />
+                              <span>
+                                {lang === 'bn' ? 'AI দিয়ে অটো-সংশোধন' : 'Auto-Draft with AI Coach'}
+                              </span>
                             </button>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setCorrectionOpenPostId(null)}
+                                className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-300 cursor-pointer"
+                              >
+                                {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!correctionDraft.original.trim() || !correctionDraft.suggested.trim()}
+                                onClick={() => {
+                                  const tipSuffix = correctionDraft.reason.trim()
+                                    ? ` (${correctionDraft.reason.trim()})`
+                                    : '';
+                                  const formatted = `Peer Fix — Original: "${correctionDraft.original.trim()}" → Natural: "${correctionDraft.suggested.trim()}"${tipSuffix}`;
+                                  setCommentDrafts((prev) => ({ ...prev, [post.id]: formatted }));
+                                  setCorrectionDraft({ original: '', suggested: '', reason: '' });
+                                  setCorrectionOpenPostId(null);
+                                }}
+                                className="rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
+                              >
+                                {lang === 'bn' ? 'উত্তরে যোগ করুন' : 'Insert Diff Card'}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       )}

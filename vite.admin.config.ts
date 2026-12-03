@@ -48,6 +48,7 @@ export default defineConfig(({ command }) => {
           '  X-Frame-Options: DENY',
           '  Referrer-Policy: no-referrer',
           '  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()',
+          "  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://linguaverse-ai-api-prod.uttombarmon45.workers.dev https://linguaverse-ai-api-staging.uttombarmon45.workers.dev; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
           '',
         ].join('\n');
         fs.writeFileSync(path.join(outDir, '_headers'), adminHeaders, 'utf8');
@@ -63,6 +64,7 @@ export default defineConfig(({ command }) => {
     outDir: 'dist-admin',
     emptyOutDir: true,
     target: 'es2022',
+    sourcemap: false,
     cssCodeSplit: true,
     rolldownOptions: {
       input: path.resolve(import.meta.dirname, 'admin.html'),

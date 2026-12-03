@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist dist-admin server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/domain/*.test.ts src/services/storage/localRepository.test.ts worker/workerParity.test.ts worker/workerSecurity.test.ts worker/authSystem.test.ts",
+    "test": "tsx --test src/domain/*.test.ts src/services/storage/localRepository.test.ts worker/workerParity.test.ts worker/workerSecurity.test.ts worker/authSystem.test.ts worker/workerProductionShield.test.ts",
     "verify:db": "node scripts/verify-d1-migrations.mjs",
     "verify:smoke": "node scripts/smoke-test-deployment.mjs"
   },

@@ -2641,24 +2641,19 @@ async function startServer() {
         path: '/',
       });
 
-      // First check instant deterministic Bangla-to-English interference rules
-      const ruleResult = analyzeSampleSentence(sentence);
-      if (ruleResult.hasDetectedMistake) {
-        res.json({ analysis: ruleResult });
-        return;
-      }
-
-      // For arbitrary custom sentences, attempt live Gemini bilingual analysis
-      const geminiResult = await analyzeLandingSentenceWithGemini(sentence);
-      if (geminiResult) {
-        res.json({ analysis: geminiResult });
-        return;
-      }
-
-      // Graceful honest fallback if server key is unavailable
-      res.json({ analysis: ruleResult });
+      // Run live Gemini bilingual analysis when configured and merge with deterministic spelling+grammar guard
+      const { inspectSentenceDeterministically, mergeGeminiWithDeterministicInspection } =
+        await import('./src/domain/sentenceInspectorEngine.ts');
+      const geminiResult = await analyzeLandingSentenceWithGemini(sentence).catch(() => null);
+      const merged = geminiResult
+        ? mergeGeminiWithDeterministicInspection(sentence, geminiResult)
+        : inspectSentenceDeterministically(sentence);
+      res.json({ analysis: merged });
     } catch {
-      const fallback = analyzeSampleSentence(
+      const { inspectSentenceDeterministically } = await import(
+        './src/domain/sentenceInspectorEngine.ts'
+      );
+      const fallback = inspectSentenceDeterministically(
         typeof req.body?.sentence === 'string' ? req.body.sentence : ''
       );
       res.json({ analysis: fallback });

@@ -19,6 +19,14 @@ import type {
 } from '../domain/contentPipelineEngine';
 import type { FreshTodayFeedBundle } from '../domain/freshContentEngine';
 import type { ZeroStartTargetLangCode } from '../domain/multiLanguageZeroStartEngine';
+import type {
+  FreshMiniStoryItem,
+  FreshSentenceItem,
+  InfiniteCefrLevel,
+  InfiniteTargetLang,
+} from '../domain/infiniteContentEngine';
+import type { InspectedSentenceResult } from '../domain/sentenceInspectorEngine';
+import type { LivePlatformShowcasePayload } from '../domain/liveShowcaseEngine';
 
 async function prd90FetchJson<T>(
   path: string,
@@ -284,3 +292,107 @@ export async function triggerAdminFreshDailyDrop(payload?: {
     body: payload ?? {},
   });
 }
+
+// ============================================================================
+// 6. Infinite Auto-Updating Sentence & Story Engine (/api/v1/fresh/*)
+// ============================================================================
+export interface FreshSentencesResponse {
+  ok: boolean;
+  targetLang: InfiniteTargetLang;
+  items: FreshSentenceItem[];
+  seenCount: number;
+  poolExhaustedWrapped: boolean;
+  aiGeneratedCount: number;
+  refreshedAt: string;
+}
+
+export async function fetchFreshSentences(params?: {
+  targetLang?: InfiniteTargetLang;
+  cefr?: InfiniteCefrLevel | 'ALL';
+  count?: number;
+  refresh?: boolean;
+}): Promise<FreshSentencesResponse> {
+  const qs = new URLSearchParams();
+  if (params?.targetLang) qs.set('targetLang', params.targetLang);
+  if (params?.cefr) qs.set('cefr', params.cefr);
+  if (params?.count) qs.set('count', String(params.count));
+  if (params?.refresh) qs.set('refresh', String(Date.now()));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return prd90FetchJson<FreshSentencesResponse>(`/api/v1/fresh/sentences${suffix}`);
+}
+
+export async function fetchFreshStory(params?: {
+  targetLang?: InfiniteTargetLang;
+  excludeHash?: string;
+}): Promise<{ ok: boolean; story: FreshMiniStoryItem; refreshedAt: string }> {
+  const qs = new URLSearchParams();
+  if (params?.targetLang) qs.set('targetLang', params.targetLang);
+  if (params?.excludeHash) qs.set('excludeHash', params.excludeHash);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return prd90FetchJson<{ ok: boolean; story: FreshMiniStoryItem; refreshedAt: string }>(
+    `/api/v1/fresh/stories${suffix}`
+  );
+}
+
+export async function markFreshContentSeen(contentHashes: string[]): Promise<{
+  ok: boolean;
+  seenCount: number;
+}> {
+  return prd90FetchJson('/api/v1/fresh/mark-seen', {
+    method: 'POST',
+    body: { contentHashes },
+  });
+}
+
+// ============================================================================
+// 7. Public Landing Sentence Inspector & Live Showcase Feed
+// ============================================================================
+export async function inspectPublicSentence(sentence: string): Promise<{
+  ok: boolean;
+  analysis: InspectedSentenceResult;
+  correlationId?: string;
+}> {
+  const response = await fetchWithTimeout(
+    resolveApiUrl('/api/v1/public/inspect-sentence'),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sentence }),
+    },
+    5500
+  );
+  const data = (await response.json().catch(() => ({}))) as {
+    ok?: boolean;
+    analysis?: InspectedSentenceResult;
+    correlationId?: string;
+    error?: string;
+  };
+  if (!response.ok || !data.analysis) {
+    throw new Error(data.error || `Inspection request failed (${response.status}).`);
+  }
+  return {
+    ok: true,
+    analysis: data.analysis,
+    correlationId: data.correlationId,
+  };
+}
+
+export async function fetchPublicLiveShowcase(): Promise<LivePlatformShowcasePayload> {
+  const response = await fetchWithTimeout(
+    resolveApiUrl('/api/v1/public/live-showcase'),
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    },
+    5500
+  );
+  const data = (await response.json().catch(() => ({}))) as Partial<LivePlatformShowcasePayload> & {
+    error?: string;
+  };
+  if (!response.ok || !data.ok || !data.verifiedCounts) {
+    throw new Error(data.error || `Live showcase fetch failed (${response.status}).`);
+  }
+  return data as LivePlatformShowcasePayload;
+}
+
+

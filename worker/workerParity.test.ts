@@ -3733,4 +3733,80 @@ test('Flagship UX Live Fresh Today Feed & 1-Click Admin Daily Drop RBAC + Promot
   assert.ok(promotedJson.feed.dailyStory.sourceAttribution.length > 0);
 });
 
+test('Public Sentence Inspector ("I am eating ricee"), Live Showcase D1 telemetry & ?lang= fresh alias', async () => {
+  const { env } = createTestWorkerEnv();
+
+  // 1. Live production bug regression: "I am eating ricee" MUST be detected and corrected
+  const inspectRes = await workerApp.request(
+    'http://localhost/api/v1/public/inspect-sentence',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sentence: 'I am eating ricee' }),
+    },
+    env
+  );
+  assert.equal(inspectRes.status, 200);
+  const inspectJson = (await inspectRes.json()) as {
+    ok: boolean;
+    analysis: {
+      hasDetectedMistake: boolean;
+      correctedSentence: string;
+      explanationEn: string;
+      explanationBn: string;
+      wordDiff: Array<{ type: string; text: string }>;
+    };
+  };
+  assert.equal(inspectJson.ok, true);
+  assert.equal(inspectJson.analysis.hasDetectedMistake, true);
+  assert.equal(inspectJson.analysis.correctedSentence, 'I am eating rice.');
+  assert.ok(inspectJson.analysis.wordDiff.some((t) => t.type === 'remove' && t.text === 'ricee'));
+  assert.ok(inspectJson.analysis.wordDiff.some((t) => t.type === 'add' && t.text === 'rice.'));
+  assert.ok(inspectJson.analysis.explanationBn.length > 4);
+
+  // 2. Empty/too-short sentence rejected cleanly with 400
+  const badRes = await workerApp.request(
+    'http://localhost/api/v1/public/inspect-sentence',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sentence: 'a' }),
+    },
+    env
+  );
+  assert.equal(badRes.status, 400);
+
+  // 3. Public Live Showcase returns real D1-backed counts + Sentence of the Day + Word of the Moment
+  const showcaseRes = await workerApp.request('http://localhost/api/v1/public/live-showcase', {}, env);
+  assert.equal(showcaseRes.status, 200);
+  const showcaseJson = (await showcaseRes.json()) as {
+    ok: boolean;
+    dataSource: string;
+    verifiedCounts: {
+      supportedTargetLanguages: number;
+      playableGames: number;
+      verifiedLessons: number;
+      readingStories: number;
+    };
+    sentenceOfTheDay: { targetText: string; nativeGlossBn: string };
+    wordOfTheMoment: { lemma: string; meaningBn: string };
+  };
+  assert.equal(showcaseJson.ok, true);
+  assert.equal(showcaseJson.dataSource, 'cloudflare_d1_live');
+  assert.ok(showcaseJson.verifiedCounts.supportedTargetLanguages >= 8);
+  assert.ok(showcaseJson.verifiedCounts.playableGames >= 30);
+  assert.ok(showcaseJson.verifiedCounts.verifiedLessons > 0);
+  assert.ok(showcaseJson.sentenceOfTheDay.targetText.length > 8);
+  assert.ok(showcaseJson.wordOfTheMoment.lemma.length > 1);
+
+  // 4. Fresh sentences supports ?lang= alias cleanly
+  const freshJaRes = await workerApp.request('http://localhost/api/v1/fresh/sentences?lang=ja&count=3', {}, env);
+  assert.equal(freshJaRes.status, 200);
+  const freshJaJson = (await freshJaRes.json()) as { ok: boolean; targetLang: string; items: unknown[] };
+  assert.equal(freshJaJson.ok, true);
+  assert.equal(freshJaJson.targetLang, 'ja');
+  assert.ok(freshJaJson.items.length >= 1);
+});
+
+
 

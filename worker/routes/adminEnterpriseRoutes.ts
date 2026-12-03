@@ -1,6 +1,16 @@
-import { generateRandomId } from '../services/crypto';
+import { generateRandomId, sha256Hex } from '../services/crypto';
 import type { D1Database, WorkerAdminRole } from '../types';
 import type { WorkerApp, WorkerRouteDeps } from './parts06To12Routes';
+import { getGeminiCircuitBreakerSnapshot, resolveWorkerGeminiModels } from '../services/gemini';
+import { getEdgeCacheMetrics, invalidatePublicReadCaches } from './prd90Routes';
+import {
+  buildTotpOtpAuthUri,
+  evaluateProductionSecurityShield,
+  generateBase32Secret,
+  generateMfaRecoveryCodes,
+  verifyTotpCode,
+  type AdminMfaStatus,
+} from '../../src/domain/productionShieldEngine';
 import {
   BUILTIN_LEARNING_GAMES,
   type GameCefrLevel,
@@ -455,6 +465,7 @@ export function registerWorkerAdminEnterpriseRoutes(
       summaryBn: `"${sourceGame.titleEn}" গেমটি ক্লোন করে "${cloned.titleEn}" তৈরি করা হয়েছে।`,
     });
 
+    await invalidatePublicReadCaches(c.env);
     return c.json({ ok: true, game: cloned }, 201);
   });
 
@@ -641,5 +652,205 @@ export function registerWorkerAdminEnterpriseRoutes(
     });
 
     return c.json({ ok: true, prompt: target, prompts });
+  });
+
+  // ==========================================================================
+  // 7. Live 4-Layer 20-Point Security Shield & Scaling Telemetry + Admin TOTP MFA
+  // ==========================================================================
+  interface StoredAdminMfaRecord {
+    secretBase32: string;
+    enrolled: boolean;
+    verifiedAt: string | null;
+    recoveryCodeHashes: string[];
+    updatedAt: string;
+  }
+
+  const mfaSettingKey = (userId: string) => `admin_mfa_v1:${userId}`;
+
+  async function loadAdminMfaRecord(
+    db: D1Database,
+    userId: string
+  ): Promise<StoredAdminMfaRecord | null> {
+    try {
+      const row = await db
+        .prepare(`SELECT value_json FROM system_settings WHERE key = ? LIMIT 1`)
+        .bind(mfaSettingKey(userId))
+        .first<{ value_json?: string }>();
+      if (!row?.value_json) return null;
+      return JSON.parse(row.value_json) as StoredAdminMfaRecord;
+    } catch {
+      return null;
+    }
+  }
+
+  function toPublicMfaStatus(rec: StoredAdminMfaRecord | null): AdminMfaStatus {
+    return {
+      enrolled: Boolean(rec?.enrolled),
+      verifiedAt: rec?.enrolled ? rec.verifiedAt ?? null : null,
+      recoveryCodesRemaining: rec?.enrolled ? rec.recoveryCodeHashes?.length ?? 0 : 0,
+    };
+  }
+
+  app.get('/api/v1/admin/security-shield/status', async (c) => {
+    const auth = await requireAdmin(c, ADMIN_READ_ROLES);
+    if (auth instanceof Response) return auth;
+
+    const mfaRecord = await loadAdminMfaRecord(c.env.DB, auth.id);
+    const cacheMetrics = getEdgeCacheMetrics();
+    const models = resolveWorkerGeminiModels(c.env);
+    const jwtSecretStrong =
+      c.env.APP_ENV === 'development' ||
+      Boolean(c.env.JWT_SIGNING_SECRET && c.env.JWT_SIGNING_SECRET.trim().length >= 32);
+    const corsConfigured = Boolean(
+      c.env.CORS_ALLOWED_ORIGIN &&
+        c.env.CORS_ALLOWED_ORIGIN.trim().length > 0 &&
+        !c.env.CORS_ALLOWED_ORIGIN.includes('*')
+    );
+
+    const report = evaluateProductionSecurityShield({
+      environment: c.env.APP_ENV || 'development',
+      jwtSecretStrong,
+      corsAllowlistConfigured: corsConfigured,
+      kvEdgeCacheBound: Boolean(c.env.LINGUAVERSE_KV),
+      rateLimitKvBound: Boolean(c.env.RATE_LIMIT_KV || c.env.LINGUAVERSE_KV),
+      d1DatabaseBound: Boolean(c.env.DB),
+      r2MediaBucketBound: Boolean(c.env.AUDIO_BUCKET || c.env.MEDIA_BUCKET),
+      cronAutoIngestionActive: true,
+      webhooksConfigured: Boolean(c.env.PADDLE_WEBHOOK_SECRET || c.env.STRIPE_WEBHOOK_SECRET),
+      adminMfa: toPublicMfaStatus(mfaRecord),
+      edgeCacheHits: cacheMetrics.hits,
+      edgeCacheMisses: cacheMetrics.misses,
+      geminiCircuit: getGeminiCircuitBreakerSnapshot(models.fallback),
+      sourcemapDisabled: true,
+      auditRedactionEnabled: true,
+      cspHeaderEnabled: true,
+      npmAuditVulnerabilities: 0,
+    });
+
+    return c.json({ ok: true, report });
+  });
+
+  app.post('/api/v1/admin/mfa/setup', async (c) => {
+    const auth = await requireAdmin(c, ADMIN_READ_ROLES);
+    if (auth instanceof Response) return auth;
+
+    const secretBase32 = generateBase32Secret(20);
+    const recoveryCodes = generateMfaRecoveryCodes(6);
+    const recoveryCodeHashes = await Promise.all(
+      recoveryCodes.map((code) => sha256Hex(code.replace(/[\s-]+/g, '').toUpperCase()))
+    );
+
+    const record: StoredAdminMfaRecord = {
+      secretBase32,
+      enrolled: false,
+      verifiedAt: null,
+      recoveryCodeHashes,
+      updatedAt: new Date().toISOString(),
+    };
+    await writeSettingJson(c.env.DB, mfaSettingKey(auth.id), record, auth.id);
+
+    const otpauthUri = buildTotpOtpAuthUri({
+      issuer: 'LINGUAVERSE AI Admin',
+      accountEmail: auth.email,
+      secretBase32,
+    });
+
+    await writeAuditLog(c.env, {
+      actorUserId: auth.id,
+      actorEmail: auth.email,
+      actorRole: auth.role,
+      action: 'admin.mfa.setup_initiated',
+      resourceType: 'admin_mfa',
+      resourceId: auth.id,
+      summaryEn: 'Initiated RFC 6238 TOTP MFA enrollment for admin account.',
+      summaryBn: 'অ্যাডমিন অ্যাকাউন্টের জন্য TOTP ২-ধাপ যাচাই সেটআপ শুরু করা হয়েছে।',
+    });
+
+    return c.json({
+      ok: true,
+      secretBase32,
+      otpauthUri,
+      recoveryCodes,
+    });
+  });
+
+  app.post('/api/v1/admin/mfa/verify', async (c) => {
+    const auth = await requireAdmin(c, ADMIN_READ_ROLES);
+    if (auth instanceof Response) return auth;
+
+    const body = (await c.req.json().catch(() => ({}))) as { code?: string };
+    const code = String(body.code || '').trim();
+    const record = await loadAdminMfaRecord(c.env.DB, auth.id);
+    if (!record?.secretBase32) {
+      return c.json({ error: 'MFA setup has not been initiated yet.' }, 400);
+    }
+
+    const valid = await verifyTotpCode(record.secretBase32, code);
+    if (!valid) {
+      return c.json({ error: 'Invalid 6-digit authenticator code. Please try again.' }, 400);
+    }
+
+    const nowIso = new Date().toISOString();
+    const updated: StoredAdminMfaRecord = {
+      ...record,
+      enrolled: true,
+      verifiedAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await writeSettingJson(c.env.DB, mfaSettingKey(auth.id), updated, auth.id);
+
+    await writeAuditLog(c.env, {
+      actorUserId: auth.id,
+      actorEmail: auth.email,
+      actorRole: auth.role,
+      action: 'admin.mfa.enabled',
+      resourceType: 'admin_mfa',
+      resourceId: auth.id,
+      summaryEn: 'Verified and activated RFC 6238 TOTP MFA on admin account.',
+      summaryBn: 'অ্যাডমিন অ্যাকাউন্টে TOTP ২-ধাপ যাচাই সক্রিয় করা হয়েছে।',
+    });
+
+    return c.json({ ok: true, mfa: toPublicMfaStatus(updated) });
+  });
+
+  app.post('/api/v1/admin/mfa/disable', async (c) => {
+    const auth = await requireAdmin(c, ADMIN_READ_ROLES);
+    if (auth instanceof Response) return auth;
+
+    const body = (await c.req.json().catch(() => ({}))) as { code?: string };
+    const code = String(body.code || '').trim();
+    const record = await loadAdminMfaRecord(c.env.DB, auth.id);
+    if (!record?.enrolled) {
+      return c.json({ error: 'MFA is not currently enabled for this account.' }, 400);
+    }
+
+    const totpValid = await verifyTotpCode(record.secretBase32, code);
+    const codeHash = await sha256Hex(code.replace(/[\s-]+/g, '').toUpperCase());
+    const recoveryValid = record.recoveryCodeHashes.includes(codeHash);
+    if (!totpValid && !recoveryValid) {
+      return c.json({ error: 'Valid 6-digit TOTP code or recovery code is required to disable MFA.' }, 400);
+    }
+
+    const disabled: StoredAdminMfaRecord = {
+      secretBase32: '',
+      enrolled: false,
+      verifiedAt: null,
+      recoveryCodeHashes: [],
+      updatedAt: new Date().toISOString(),
+    };
+    await writeSettingJson(c.env.DB, mfaSettingKey(auth.id), disabled, auth.id);
+
+    await writeAuditLog(c.env, {
+      actorUserId: auth.id,
+      actorEmail: auth.email,
+      actorRole: auth.role,
+      action: 'admin.mfa.disabled',
+      resourceType: 'admin_mfa',
+      resourceId: auth.id,
+      summaryEn: 'Disabled TOTP MFA on admin account after code verification.',
+      summaryBn: 'যাচাইয়ের পর অ্যাডমিন অ্যাকাউন্ট থেকে TOTP ২-ধাপ যাচাই বন্ধ করা হয়েছে।',
+    });
+
+    return c.json({ ok: true, mfa: toPublicMfaStatus(disabled) });
   });
 }

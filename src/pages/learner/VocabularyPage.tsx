@@ -30,6 +30,10 @@ import {
   type VocabRecallRating,
   type VocabularyCardRecord,
 } from '../../domain/vocabularyDeckEngine';
+import {
+  buildSpeedTapOptions,
+  resolveVocab4StageProgress,
+} from '../../domain/infiniteContentEngine';
 import { loadUserSpeakingState } from '../../services/speakingStateStore';
 
 export function VocabularyPage() {
@@ -52,6 +56,7 @@ export function VocabularyPage() {
   // Review session state
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [showAnswer, setShowAnswer] = useState(false);
+  const [speedTapChoice, setSpeedTapChoice] = useState<string | null>(null);
   const [activeProductionSentence, setActiveProductionSentence] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
 
@@ -205,6 +210,16 @@ export function VocabularyPage() {
     return validateActiveSentenceProduction(activeReviewCard.word, activeProductionSentence);
   }, [activeReviewCard, activeProductionSentence]);
 
+  const active4Stage = useMemo(
+    () => (activeReviewCard ? resolveVocab4StageProgress(activeReviewCard) : null),
+    [activeReviewCard]
+  );
+
+  const speedTapOptions = useMemo(
+    () => (activeReviewCard ? buildSpeedTapOptions(activeReviewCard, cards) : []),
+    [activeReviewCard, cards]
+  );
+
   const requiresProductionForMastery = Boolean(
     activeReviewCard && activeReviewCard.consecutivePasses >= 2
   );
@@ -231,6 +246,7 @@ export function VocabularyPage() {
       setCards(res.cards);
       setSummary(res.summary);
       setShowAnswer(false);
+      setSpeedTapChoice(null);
       setActiveProductionSentence('');
       const nextDue = res.cards.find((c) => isVocabCardDue(c) && c.id !== activeReviewCard.id);
       setReviewingId(nextDue ? nextDue.id : null);
@@ -407,12 +423,62 @@ export function VocabularyPage() {
                 onClick={() => {
                   setReviewingId(null);
                   setShowAnswer(false);
+                  setSpeedTapChoice(null);
                 }}
                 className="text-slate-400 hover:text-white cursor-pointer"
               >
                 {lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
               </button>
             </div>
+
+            {/* Memrise 4-Stage Active-Recall SRS Progress Stepper */}
+            {active4Stage && (
+              <div
+                data-testid="vocab-4stage-stepper"
+                className="mt-4 rounded-xl border border-slate-800 bg-[#060C22] p-3.5 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-cyan-200">
+                    {lang === 'bn' ? active4Stage.labelBn : active4Stage.labelEn}
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    {active4Stage.completedStages}/4 {lang === 'bn' ? 'ধাপ সম্পন্ন' : 'stages verified'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {[
+                    { idx: 1, en: '1. Encode', bn: '১. এনকোড' },
+                    { idx: 2, en: '2. Speed-Tap', bn: '২. স্পিড-ট্যাপ' },
+                    { idx: 3, en: '3. Sentence', bn: '৩. নিজস্ব বাক্য' },
+                    { idx: 4, en: '4. 48h Retest', bn: '৪. ৪৮ঘণ্টা রিট্রেস্ট' },
+                  ].map((step) => {
+                    const done = active4Stage.stageIndex > step.idx;
+                    const current = active4Stage.stageIndex === step.idx;
+                    return (
+                      <div
+                        key={step.idx}
+                        className={`rounded-lg border px-2.5 py-1.5 text-center text-[11px] font-medium ${
+                          done
+                            ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
+                            : current
+                              ? 'border-cyan-400/60 bg-cyan-500/15 font-semibold text-white'
+                              : 'border-slate-800 bg-[#09102A] text-slate-500'
+                        }`}
+                      >
+                        {lang === 'bn' ? step.bn : step.en}
+                      </div>
+                    );
+                  })}
+                </div>
+                {active4Stage.requires48hWait && (
+                  <p className="text-[11px] text-amber-300">
+                    {lang === 'bn'
+                      ? `৪৮ ঘণ্টার রিট্রেস্ট গেট সক্রিয় (~${active4Stage.hoursRemainingForRetest} ঘণ্টা বাকি) — দীর্ঘমেয়াদি স্মৃতি যাচাইয়ে মাস্টারি আনলক হয়।`
+                      : `48h Delayed Retest Gate active (~${active4Stage.hoursRemainingForRetest}h left) — mastery locks in only after delayed retention.`}
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="py-5 text-center">
               {/* Memrise-Grade 3D Perspective Flip Flashcard */}
@@ -473,11 +539,47 @@ export function VocabularyPage() {
                       </button>
                     </div>
 
-                    <p className="mt-4 text-xs text-slate-400">
-                      {lang === 'bn'
-                        ? 'কার্ড ফ্লিপ করার আগে শব্দটির অর্থ ও একটি বাস্তব বাক্য মনে করুন।'
-                        : 'Recall the meaning and say an example chunk aloud before flipping.'}
-                    </p>
+                    {/* Stage 2 Interactive Speed-Tap 4-Option Recall */}
+                    <div className="mt-5 space-y-2 text-left">
+                      <p className="text-center text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        {lang === 'bn'
+                          ? 'স্পিড-ট্যাপ যাচাই: সঠিক অর্থটি ট্যাপ করুন'
+                          : 'Speed-Tap Recall: Pick the Matching Meaning'}
+                      </p>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {speedTapOptions.map((opt) => {
+                          const picked = speedTapChoice === opt;
+                          const isRight = opt === activeReviewCard.meaningEn;
+                          const revealed = speedTapChoice !== null;
+                          let btnCls =
+                            'border-slate-700/80 bg-[#08102A] text-slate-200 hover:border-cyan-400/60';
+                          if (revealed && isRight) {
+                            btnCls = 'border-emerald-400 bg-emerald-950/50 text-emerald-100 font-semibold';
+                          } else if (revealed && picked && !isRight) {
+                            btnCls = 'border-rose-400 bg-rose-950/50 text-rose-100';
+                          }
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              data-testid="vocab-speed-tap-option"
+                              onClick={() => {
+                                setSpeedTapChoice(opt);
+                                if (isRight) {
+                                  playCorrectChime(2);
+                                } else {
+                                  playRetryThud();
+                                }
+                              }}
+                              className={`lv-tactile-btn rounded-xl border px-3 py-2 text-left text-xs transition-colors cursor-pointer ${btnCls}`}
+                            >
+                              {opt}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -486,7 +588,7 @@ export function VocabularyPage() {
                       }}
                       className="lv-tactile-btn lv-portal-btn mt-4 rounded-xl px-6 py-2.5 text-xs font-semibold text-white cursor-pointer"
                     >
-                      {lang === 'bn' ? '৩ডি কার্ড ফ্লিপ করুন' : 'Flip 3D Card'}
+                      {lang === 'bn' ? '৩ডি কার্ড ফ্লিপ করুন ও রেট দিন' : 'Flip 3D Card & Rate Recall'}
                     </button>
                   </div>
                 </div>
@@ -833,22 +935,27 @@ export function VocabularyPage() {
                     <p className="mt-2 text-xs italic text-slate-400">"{card.exampleSentence}"</p>
                   </div>
 
-                  <div className="flex items-center justify-between border-t border-slate-800/80 pt-3 text-xs">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
-                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{card.sourceType.replace('_', ' ')}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setReviewingId(card.id);
-                        setShowAnswer(false);
-                      }}
-                      className="font-semibold text-[#00D9FF] hover:text-cyan-200 cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'এখন রিভিউ করুন →' : 'Practice Recall →'}
-                    </button>
-                  </div>
+                    <div className="flex items-center justify-between border-t border-slate-800/80 pt-3 text-xs">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+                        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          {lang === 'bn'
+                            ? resolveVocab4StageProgress(card).labelBn
+                            : resolveVocab4StageProgress(card).labelEn}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReviewingId(card.id);
+                          setShowAnswer(false);
+                          setSpeedTapChoice(null);
+                        }}
+                        className="font-semibold text-[#00D9FF] hover:text-cyan-200 cursor-pointer shrink-0"
+                      >
+                        {lang === 'bn' ? 'এখন রিভিউ করুন →' : 'Practice Recall →'}
+                      </button>
+                    </div>
                 </article>
               );
             })}

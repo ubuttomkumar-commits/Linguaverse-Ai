@@ -16,6 +16,7 @@ import type { AdminOverviewStats, UILanguage } from '../../types/domain';
 import type { AdminEnterpriseHudTelemetry } from '../../domain/adminEnterpriseOpsEngine';
 import { fetchAdminEnterpriseHud } from '../../services/adminEnterpriseApi';
 import { AdminNeuralMemoryCanvas } from './AdminNeuralMemoryCanvas';
+import { AdminSecurityShieldWidget } from './AdminSecurityShieldWidget';
 
 interface AdminOverviewTabProps {
   lang: UILanguage;
@@ -143,6 +144,9 @@ export function AdminOverviewTab({
         storageMode={storageMode}
         onNavigateSection={onNavigateSection}
       />
+
+      {/* Live 4-Layer 20-Point Production Security Shield & High-Scale Edge Telemetry */}
+      <AdminSecurityShieldWidget lang={lang} />
 
       {/* Enterprise Live Telemetry Strip: CEFR Distribution, Mistake Hotspots, AI Provider Health */}
       <div

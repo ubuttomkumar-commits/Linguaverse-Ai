@@ -8,9 +8,13 @@ import {
   EyeOff,
   Pause,
   Play,
+  RefreshCw,
+  Trophy,
   Volume2,
+  XCircle,
 } from 'lucide-react';
 import { LearnerShell } from '../../components/layout/LearnerShell';
+import { ConfettiBurst } from '../../components/gamification/ConfettiBurst';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -27,9 +31,22 @@ import {
   type ReaderLexiconEntry,
   type ReaderPassage,
 } from '../../domain/immersionReaderEngine';
+import {
+  buildStoryBossQuiz,
+  selectFreshStory,
+} from '../../domain/infiniteContentEngine';
 import { addVocabularyCard, fetchVocabularyDeck } from '../../services/p3Api';
-import { fetchFreshTodayFeed } from '../../services/prd90Api';
-import { playCorrectChime, playTapPop } from '../../utils/soundFx';
+import {
+  fetchFreshStory,
+  fetchFreshTodayFeed,
+  markFreshContentSeen,
+} from '../../services/prd90Api';
+import {
+  playCelebrationFanfare,
+  playCorrectChime,
+  playRetryThud,
+  playTapPop,
+} from '../../utils/soundFx';
 
 const CEFR_FILTERS: readonly ('ALL' | ReaderCefrLevel)[] = [
   'ALL',
@@ -84,6 +101,73 @@ export function ImmersionReaderPage() {
   }, []);
 
   const [liveFreshPassage, setLiveFreshPassage] = useState<ReaderPassage | null>(null);
+  const [freshStoryHash, setFreshStoryHash] = useState<string | null>(null);
+  const [loadingFreshStory, setLoadingFreshStory] = useState(false);
+
+  // Interactive 3-Question Story Boss Quiz state
+  const [bossQuizAnswers, setBossQuizAnswers] = useState<Record<string, string>>({});
+  const [bossQuizCelebrated, setBossQuizCelebrated] = useState(false);
+
+  const handleLoadFreshStory = useCallback(async () => {
+    setLoadingFreshStory(true);
+    setError(null);
+    playTapPop();
+    try {
+      const prevHash = freshStoryHash ?? undefined;
+      if (prevHash) {
+        await markFreshContentSeen([prevHash]).catch(() => {});
+      }
+      const res = await fetchFreshStory({ targetLang: 'en', excludeHash: prevHash });
+      const st = res.story;
+      if (st && st.sentences.length > 0) {
+        const nextPassage: ReaderPassage = {
+          id: `fresh_story_${st.id}_${Date.now()}`,
+          cefr: st.cefr,
+          format: 'story',
+          titleEn: `Fresh Story: ${st.titleEn}`,
+          titleBn: `নতুন গল্প: ${st.titleBn}`,
+          summaryEn: st.summaryEn,
+          summaryBn: st.summaryBn,
+          estimatedMinutes: 3,
+          sentences: st.sentences.map((s) => ({ id: s.id, en: s.en, bn: s.bn })),
+        };
+        setLiveFreshPassage(nextPassage);
+        setFreshStoryHash(st.contentHash);
+        setSelectedPassageId(nextPassage.id);
+        setCefrFilter('ALL');
+        setBossQuizAnswers({});
+        setBossQuizCelebrated(false);
+        playCorrectChime(2);
+        return;
+      }
+    } catch {
+      // Offline fallback to local story rotation
+    } finally {
+      setLoadingFreshStory(false);
+    }
+    const localStory = selectFreshStory({
+      targetLang: 'en',
+      excludeHashes: freshStoryHash ? [freshStoryHash] : [],
+      seed: `reader:${Date.now()}`,
+    });
+    const fallbackPassage: ReaderPassage = {
+      id: `fresh_story_${localStory.id}_${Date.now()}`,
+      cefr: localStory.cefr,
+      format: 'story',
+      titleEn: `Fresh Story: ${localStory.titleEn}`,
+      titleBn: `নতুন গল্প: ${localStory.titleBn}`,
+      summaryEn: localStory.summaryEn,
+      summaryBn: localStory.summaryBn,
+      estimatedMinutes: 3,
+      sentences: localStory.sentences.map((s) => ({ id: s.id, en: s.en, bn: s.bn })),
+    };
+    setLiveFreshPassage(fallbackPassage);
+    setFreshStoryHash(localStory.contentHash);
+    setSelectedPassageId(fallbackPassage.id);
+    setCefrFilter('ALL');
+    setBossQuizAnswers({});
+    setBossQuizCelebrated(false);
+  }, [freshStoryHash]);
 
   useEffect(() => {
     void loadSavedVocabulary();
@@ -144,6 +228,22 @@ export function ImmersionReaderPage() {
     () => new Set(spotlightWords.map((w) => w.normalized)),
     [spotlightWords]
   );
+  const storyBossQuiz = useMemo(
+    () => buildStoryBossQuiz(activePassage, spotlightWords),
+    [activePassage, spotlightWords]
+  );
+
+  const bossQuizScore = useMemo(
+    () =>
+      storyBossQuiz.reduce(
+        (acc, q) => (bossQuizAnswers[q.id] === q.correctAnswer ? acc + 1 : acc),
+        0
+      ),
+    [storyBossQuiz, bossQuizAnswers]
+  );
+  const bossQuizCompleted =
+    storyBossQuiz.length > 0 &&
+    storyBossQuiz.every((q) => Boolean(bossQuizAnswers[q.id]));
 
   const speakText = useCallback(
     (text: string, sentenceId: string | null = null) => {
@@ -364,6 +464,20 @@ export function ImmersionReaderPage() {
 
               <button
                 type="button"
+                disabled={loadingFreshStory}
+                data-testid="reader-load-fresh-story-btn"
+                onClick={() => void handleLoadFreshStory()}
+                className="lv-glow-cta inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loadingFreshStory ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{lang === 'bn' ? 'নতুন গল্প আনুন' : 'Load Fresh Story'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setShowBanglaLines((prev) => !prev)}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-[#0A1330] px-3 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400/40 whitespace-nowrap cursor-pointer"
               >
@@ -398,6 +512,8 @@ export function ImmersionReaderPage() {
                     setSelectedPassageId(passage.id);
                     setSelectedWord(null);
                     setStatusNotice(null);
+                    setBossQuizAnswers({});
+                    setBossQuizCelebrated(false);
                   }}
                   className={`rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
                     isSelected
@@ -588,6 +704,129 @@ export function ImmersionReaderPage() {
                 );
               })}
             </div>
+
+            {/* LingQ Interactive 3-Question Story Boss Quiz */}
+            <section
+              aria-label="3-Question Story Boss Quiz"
+              data-testid="reader-story-boss-quiz"
+              className="relative mt-6 rounded-2xl border border-violet-500/35 bg-[#070E25] p-5 space-y-4"
+            >
+              <ConfettiBurst
+                active={bossQuizCelebrated}
+                xpLabel={lang === 'bn' ? '৩/৩ স্টোরি বস বিজয়ী!' : '3/3 Story Boss Cleared!'}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <Trophy className="h-4 w-4 text-amber-400" aria-hidden="true" />
+                  <h3 className="font-portal text-base font-bold text-white">
+                    {lang === 'bn'
+                      ? '৩-প্রশ্নের স্টোরি বস কুইজ (পড়া যাচাই)'
+                      : '3-Question Story Boss Quiz'}
+                  </h3>
+                </div>
+                <span
+                  data-testid="reader-boss-quiz-score"
+                  className="font-mono text-xs font-semibold text-cyan-300 tabular-nums"
+                >
+                  {bossQuizScore} / {storyBossQuiz.length}
+                </span>
+              </div>
+
+              <div className="space-y-4">
+                {storyBossQuiz.map((q, qIdx) => {
+                  const picked = bossQuizAnswers[q.id];
+                  const answered = Boolean(picked);
+                  const isRight = picked === q.correctAnswer;
+                  return (
+                    <div
+                      key={q.id}
+                      className="rounded-xl border border-slate-800 bg-[#0A132F] p-3.5 space-y-2.5"
+                    >
+                      <p className="text-xs font-semibold text-white">
+                        {qIdx + 1}. {lang === 'bn' ? q.promptBn : q.promptEn}
+                      </p>
+                      <div className="space-y-1.5">
+                        {q.options.map((opt) => {
+                          const selected = picked === opt;
+                          const rightOpt = opt === q.correctAnswer;
+                          let cls =
+                            'border-slate-800 bg-[#060C20] text-slate-300 hover:border-cyan-400/50 hover:text-white';
+                          if (answered && rightOpt) {
+                            cls =
+                              'border-emerald-400 bg-emerald-950/45 text-emerald-100 font-semibold';
+                          } else if (answered && selected && !rightOpt) {
+                            cls = 'border-rose-400 bg-rose-950/45 text-rose-100';
+                          }
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              data-testid={`boss-quiz-opt-${qIdx}`}
+                              disabled={answered}
+                              onClick={() => {
+                                const next = { ...bossQuizAnswers, [q.id]: opt };
+                                setBossQuizAnswers(next);
+                                if (rightOpt) {
+                                  const nextScore = storyBossQuiz.reduce(
+                                    (sum, item) =>
+                                      next[item.id] === item.correctAnswer ? sum + 1 : sum,
+                                    0
+                                  );
+                                  if (nextScore === storyBossQuiz.length) {
+                                    playCelebrationFanfare();
+                                    setBossQuizCelebrated(true);
+                                    window.setTimeout(() => setBossQuizCelebrated(false), 1600);
+                                  } else {
+                                    playCorrectChime(2);
+                                  }
+                                } else {
+                                  playRetryThud();
+                                }
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer disabled:cursor-default ${cls}`}
+                            >
+                              <span>{opt}</span>
+                              {answered && rightOpt && (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                              )}
+                              {answered && selected && !rightOpt && (
+                                <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-300" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {answered && (
+                        <p className={`text-[11px] ${isRight ? 'text-emerald-300' : 'text-amber-200'}`}>
+                          {lang === 'bn' ? q.explanationBn : q.explanationEn}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {bossQuizCompleted && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-950/25 px-4 py-3 text-xs">
+                  <span className="font-semibold text-emerald-200">
+                    {bossQuizScore === storyBossQuiz.length
+                      ? lang === 'bn'
+                        ? 'অসাধারণ! ৩/৩ স্টোরি বস সম্পন্ন — পরের নতুন গল্পে যান!'
+                        : 'Perfect 3/3 Story Boss! Ready for your next fresh story!'
+                      : lang === 'bn'
+                        ? `আপনার স্কোর ${bossQuizScore}/${storyBossQuiz.length} — নতুন গল্প দিয়ে আরও চর্চা করুন।`
+                        : `Scored ${bossQuizScore}/${storyBossQuiz.length} — load another fresh story to keep sharpening.`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadFreshStory()}
+                    className="font-semibold text-cyan-300 hover:text-white cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'পরবর্তী নতুন গল্প →' : 'Next Fresh Story →'}
+                  </button>
+                </div>
+              )}
+            </section>
           </article>
 
           {/* Word Inspector & SRS Saver Panel */}

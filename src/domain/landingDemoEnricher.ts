@@ -13,7 +13,10 @@ export interface EnrichedDemoGuidance {
  * for interactive landing page sentence analysis without fabricating AI claims.
  */
 export function buildEnrichedDemoGuidance(
-  analysis: SampleMistakeAnalysis
+  analysis: Pick<
+    SampleMistakeAnalysis,
+    'originalSentence' | 'correctedSentence' | 'hasDetectedMistake' | 'patternNameEn' | 'patternNameBn'
+  >
 ): EnrichedDemoGuidance {
   const originalLower = analysis.originalSentence.toLowerCase();
 

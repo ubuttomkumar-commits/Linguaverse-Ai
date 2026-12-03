@@ -32,12 +32,17 @@ fi
 echo "==> [2/6] Building Learner PWA (dist/) and Separate Admin Control Center (dist-admin/)..."
 VITE_API_BASE_URL="${API_URL}" npm run build:all
 
-echo "==> [3/6] Scanning client bundles for accidental secret leakage..."
+echo "==> [3/6] Scanning client bundles for accidental secret or source-map leakage..."
 if grep -rnE '(cfat_|ghp_|AIzaSy|re_[A-Za-z0-9]{16,}|JWT_SIGNING_SECRET)' dist/ dist-admin/ >/dev/null 2>&1; then
   echo "ERROR: Potential secret detected in client bundle! Aborting deployment." >&2
   exit 1
 fi
-echo "Bundle secret scan: CLEAN_ZERO_SECRETS"
+MAP_COUNT="$(find dist dist-admin -name '*.map' 2>/dev/null | wc -l | tr -d ' ')"
+if [[ "${MAP_COUNT}" != "0" ]]; then
+  echo "ERROR: Found ${MAP_COUNT} .map source-map file(s) in production bundle! Aborting deployment." >&2
+  exit 1
+fi
+echo "Bundle security scan: CLEAN_ZERO_SECRETS_ZERO_SOURCEMAPS"
 
 if [[ -n "${GITHUB_TOKEN:-}" ]]; then
   echo "==> [4/6] Pushing verified commit to GitHub (${GITHUB_BRANCH})..."
@@ -54,9 +59,9 @@ npx wrangler deploy --env "${ENVIRONMENT}"
 npx wrangler pages deploy dist --project-name linguaverse-web --branch "${PAGES_BRANCH}"
 npx wrangler pages deploy dist-admin --project-name linguaverse-admin --branch "${PAGES_BRANCH}"
 
-echo "==> [6/6] Running live health & games catalog smoke checks against ${API_URL}..."
-curl -fsS "${API_URL}/api/v1/health" | head -c 400
-echo ""
-curl -fsS "${API_URL}/api/v1/games" | head -c 400
-echo ""
+echo "==> [6/6] Running live health & public showcase smoke checks against ${API_URL}..."
+HEALTH_BODY="$(curl -fsS "${API_URL}/api/v1/health")"
+printf '%s\n' "${HEALTH_BODY:0:400}"
+SHOWCASE_BODY="$(curl -fsS "${API_URL}/api/v1/public/live-showcase")"
+printf '%s\n' "${SHOWCASE_BODY:0:400}"
 echo "Deployment complete (${ENVIRONMENT})."

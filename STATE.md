@@ -1,7 +1,7 @@
 # LINGUAVERSE AI — Platform Architecture & Phase State
 
-**Status:** PRD v6.1 + PRD v9.0 + Flagship 10x Learner UX + Unified Cosmic 3D Glassmorphism Design System Overhaul (`/` Landing Page, `/app/*` Learner App, & `/admin.html` Enterprise Admin Control Center harmonized on `#050814` Cosmic Navy + `#06B6D4`/`#8B5CF6`/`#A855F7` Frosted Glass + Global `[data-lite-mode="true"]` Fallback) VERIFIED (70 D1 Tables across 7 Forward Migrations, 31 Playable Games, Separate Admin Control Center `dist-admin/`, PWA SW v8 `2026-12-01-v8-cosmic-glass`, 285/285 Tests PASS, Playwright Desktop 1440×900 & Mobile 390×844 Visual QA PASS with 0px overflow & 0 app console errors, Production `dist/` + `dist-admin/` Build & Bundle Secret Scan CLEAN)  
-**Target Audience:** Global & Bangla-speaking learners (Pre-A1 to C2) across 7 Target Languages (`EN`, `ES`, `FR`, `DE`, `JA`, `KO`, `AR`) × 5 Native Explanation Languages (`BN`, `EN`, `HI`, `UR`, `ES`) with zero-start visual/audio scaffolding and full `EN` + `বাংলা` UI  
+**Status:** PRD v6.1 + PRD v9.0 + Unified Cosmic 3D Glassmorphism Design System + Phase 8 Live Sentence Inspector & Real-Data Landing Showcase + **Phase 9 20-Point Production Security Shield & Million-User High-Scale Architecture Overhaul** (Multi-tier KV Edge Caching + Instant Admin Invalidation on `/api/v1/public/live-showcase`, `/api/v1/games`, `/api/v1/world`, Stateless Gemini AI Circuit Breaker, Strict CSP Headers on Pages & Worker API, RFC 6238 Admin TOTP MFA `/api/v1/admin/mfa/*`, Live Admin 20-Point Security & Scaling Telemetry Widget, Production `sourcemap: false`, Automated Audit/Error Log Redaction, Explicit Prod CORS Allowlist) VERIFIED (70 D1 Tables across 7 Forward Migrations, 31 Playable Games, Separate Admin Control Center `dist-admin/`, PWA SW v11 `2026-12-03-v11-security-shield`, 307/307 Tests PASS, 0 npm Vulnerabilities, 0 `.map` Files, Bundle Secret Scan CLEAN)  
+**Target Audience:** Global & Bangla-speaking learners (Pre-A1 to C2) across 8 Target Languages (`EN`, `BN`, `ES`, `FR`, `DE`, `JA`, `KO`, `AR`) × 5 Native Explanation Languages (`BN`, `EN`, `HI`, `UR`, `ES`) with zero-start visual/audio scaffolding and full `EN` + `বাংলা` UI  
 **Core Invariant:** Zero fake metrics, zero synthetic streaks/XP, zero stubs. Every metric, score, and log entry is derived strictly from real user actions.
 
 ---
@@ -670,3 +670,90 @@
   - `VITE_API_BASE_URL=https://linguaverse-ai-api-prod.uttombarmon45.workers.dev npm run build:all`: **PASS** (`dist/` + `dist-admin/`), bundle secret scan **CLEAN (`0` matches)**.
   - Playwright Headless Chromium Visual & Interactive QA: Desktop `1440×900` & Mobile `390×844` on `/`, `/login`, and `/admin.html` verified (`0px` horizontal overflow, `0` application console errors, interactive Japanese flag pill live Hero update confirmed, Lite Mode toggle verified).
 - **Deployment Command:** Run `CLOUDFLARE_API_TOKEN="<your-token>" bash scripts/deploy-production.sh` from your terminal to deploy the Cloudflare Worker, Learner Pages (`dist/`), and Admin Pages (`dist-admin/`).
+
+---
+
+## Phase 7 — Deep Engine & Infinite Auto-Fresh Content Power-Up (2026-12-02)
+
+- **Infinite Auto-Updating Sentence & Story Engine (Zero Boredom Loop):**
+  - Created pure decoupled engine `src/domain/infiniteContentEngine.ts` + 9 unit tests (`src/domain/infiniteContentEngine.test.ts`) supporting all 8 languages (`en`, `bn`, `es`, `fr`, `de`, `ja`, `ko`, `ar`), deterministic `content_hash` deduplication (zero repeated mastered sentences unless scheduled by SRS/Mistake Memory), Combo Multipliers (`2x`/`3x`/`5x`), Mystery Streak Shield progression, Adaptive Mastery Tiers (`1–4`), and Bangla-L1 analysis.
+  - Added full Cloudflare Worker + Cron + Express local dev parity (`worker/routes/prd90Routes.ts`, `worker/index.ts`, `worker/services/gemini.ts`, `server/prd90Routes.ts`, `src/services/prd90Api.ts`) for `GET /api/v1/fresh/sentences`, `GET /api/v1/fresh/stories`, `POST /api/v1/fresh/mark-seen`, and daily scheduled `ensureDailyFreshPipelineDrop(env, nowIso)`.
+  - Bumped PWA Service Worker cache to `2026-12-01-v9-infinite-engine` (`linguaverse-shell-v9`, `linguaverse-fonts-v9`).
+- **7-Platform Deep Pedagogical Upgrades:**
+  - **Duolingo (`/app/games`, `/app`)**: Added `InfiniteSentenceSprintWidget` with 8-language switcher, live Combo Multiplier & Mystery Streak Shield HUD, Adaptive Mastery Tier (`1/4–4/4`), Web Audio chimes, and Dashboard live `FreshTodayFeedWidget` rotating sentence blitz strip.
+  - **Busuu (`/app/learn`)**: Added 2-Minute CEFR Diagnostic Skip-Ahead (`Pre-A1 → C1`) via `CefrSkipAheadDrawer` with instant profile placement sync and clean unobstructed modal header.
+  - **Babbel (`/app/transfer-lab`)**: Upgraded `RoleplayDialogueTheatre` with clickable Grammar X-Ray (Bangla SOV ↔ English SVO) and Unscripted Twist injector across 4 pressure tiers (`Guided → Timed → Unscripted → High-Pressure`).
+  - **ELSA Speak (`/app/speak`)**: Upgraded `WordPronunciationBreakdown` with syllable-by-syllable primary stress coaching (`splitWordIntoSyllables`), `0.75x Slow / 1.0x Normal` playback toggle, and Accent-Fair Intelligibility bar.
+  - **Memrise (`/app/vocabulary`)**: Added visible 4-Stage Active-Recall SRS Stepper (`1. Encode → 2. Speed-Tap → 3. Active Sentence → 4. 48h Retest`) with interactive 4-option Stage 2 Speed-Tap recall quiz.
+  - **HelloTalk (`/app/community`)**: Added 5 CEFR Topic-Locked Safe Practice Lounge rooms (`Private DMs disabled`), 1-click Instant AI Line-by-Line Correction drawer with Bangla-L1 root cause coaching, and unified Peer-Fix diff cards.
+  - **LingQ (`/app/reader`)**: Added `"Load Fresh Story"` infinite story rotation (`/api/v1/fresh/stories`) and deduplicated 3-Question Story Boss Quiz (`buildStoryBossQuiz`) with live score tracker and celebration confetti.
+- **Verified Gate Results:**
+  - `npm run lint` (`tsc --noEmit`): **PASS (`0` errors)**.
+  - `npm test`: **294 / 294 PASS** (`0` fail, `13` suites).
+  - `npm run verify:db`: **PASS** (`70` tables, `7` migrations, `100%` schema parity, `0` FK violations, `31` seeded games).
+  - Playwright Headless Chromium E2E & Visual Audit: Verified `/app` Fresh Sentence Blitz rotation, `/app/games` 8-language Infinite Sentence Sprint (`1440×900` & `390×844` mobile, `0px` overflow), `/app/learn` 2-Min CEFR Skip-Ahead modal, `/app/reader` Fresh Story + 3-Question Boss Quiz (fixed duplicate generic distractors and re-verified), `/app/community` 5 CEFR Topic Rooms + Instant AI Line-by-Line diff card, `/app/vocabulary` 4-Stage SRS, `/app/transfer-lab`, and `/app/speak` (`0px` overflow, `0` application console errors).
+  - `VITE_API_BASE_URL=https://linguaverse-ai-api-prod.uttombarmon45.workers.dev npm run build:all`: **PASS** (`dist/` + `dist-admin/`), bundle secret scan **CLEAN**.
+- **Deployment Command:** Run `CLOUDFLARE_API_TOKEN="<your-token>" bash scripts/deploy-production.sh production` from your terminal to deploy the Cloudflare Worker, Learner Pages (`dist/`), and Admin Pages (`dist-admin/`).
+
+---
+
+## Phase 8 — Live Sentence & Spelling Inspector Bugfix + Real-Data Landing Showcase (2026-12-02)
+
+- **Critical Bugfix — Live Sentence & Spelling Inspector (`/`, `/api/v1/public/inspect-sentence`):**
+  - Root cause resolved: `LandingDemoSection.tsx` previously posted to relative `/api/landing/analyze` (404 on static Cloudflare Pages) and fell back to `sampleAnalyzer.ts` (which had no spelling engine), causing typos like `"I am eating ricee"` to echo back as `"Corrected"` with a green checkmark.
+  - Built zero-dependency `src/domain/sentenceInspectorEngine.ts` covering spelling typos (`COMMON_TYPO_MAP`, repeated-letter collapse, Damerau-Levenshtein distance-1), subject-verb agreement, prepositions, articles, past-tense & coordinated verbs (`Yesterday I eat rice and go to office` → `Yesterday I ate rice and went to the office.`), Bangla-L1 interference, LCS `computeWordDiff`, dynamic rotating example chips, and `mergeGeminiWithDeterministicInspection` (guaranteeing LLMs can never pass an unedited typo as Clean).
+  - Connected `LandingDemoSection.tsx` to `POST /api/v1/public/inspect-sentence` via `resolveApiUrl` (with 5.5s timeout + instant deterministic fallback), rendering safe JSX word-level diffs (`ricee` rose strikethrough → `rice.` emerald), bilingual `EN + বাংলা` explanations, natural alternatives, `"Next Examples"` rotation, and a 1-click **"Practice Similar Sentences →"** CTA.
+  - Added rate-limited (`30 req/min`) `POST /api/v1/public/inspect-sentence` + XML-delimiter prompt isolation in both Cloudflare Worker (`worker/routes/prd90Routes.ts`, `worker/index.ts`) and Express (`server/prd90Routes.ts`, `server.ts`, `server/geminiSampleAnalyze.ts`).
+- **Real Live-Data Landing Showcase (`/`, `/api/v1/public/live-showcase`):**
+  - Built `src/domain/liveShowcaseEngine.ts` and `src/components/landing/LivePlatformShowcaseSection.tsx` hydrated from `GET /api/v1/public/live-showcase` (parameterized D1 `COUNT(*)` queries + verified catalog floor — zero fake user counts or testimonials).
+  - Displays real platform counts (`8` Supported Languages, verified Curriculum Lessons, `31` Interactive Learning Games, Immersion Stories & Drops), interactive **"Fresh Sentence of the Day"** with Web Speech TTS + Bangla meaning + rotation, and interactive **"Word of the Moment"** with IPA, audio, English/বাংলা meaning, and complete bilingual example sentences.
+  - Added `?lang=` query alias on `/api/v1/fresh/sentences` & `/api/v1/fresh/stories` and bumped PWA Service Worker cache to `2026-12-02-v10-inspector-live` (`linguaverse-shell-v10`, `linguaverse-fonts-v10`).
+- **Verified Gate Results:**
+  - `npm run lint` (`tsc --noEmit`): **PASS (`0` errors)**.
+  - `npm test`: **301 / 301 PASS** (`0` fail, `13` suites), including `src/domain/sentenceInspectorEngine.test.ts` and Worker parity tests for `POST /api/v1/public/inspect-sentence` (`"I am eating ricee"`) & `GET /api/v1/public/live-showcase`.
+  - `npm run verify:db`: **PASS** (`70` tables, `7` migrations, `100%` schema parity, `0` FK violations).
+  - Playwright Headless Chromium E2E & Visual Audit: Desktop `1440×900` & Mobile `390×844` verified `"I am eating ricee"` → `"I am eating rice."` with exact word-level diff & বাংলা explanation, `"Yesterday I eat rice and go to office"` → `"Yesterday I ate rice and went to the office."`, Live Showcase rotation, `0px` horizontal overflow, and `0` application console errors.
+  - `VITE_API_BASE_URL=https://linguaverse-ai-api-prod.uttombarmon45.workers.dev npm run build:all`: **PASS** (`dist/` + `dist-admin/`), bundle & server secret scan **CLEAN**.
+- **Deployment Command:** Run `CLOUDFLARE_API_TOKEN="<your-token>" bash scripts/deploy-production.sh production` from your terminal to deploy the Cloudflare Worker, Learner Pages (`dist/`), and Admin Pages (`dist-admin/`).
+
+
+---
+
+## Phase 8 — Live Sentence & Spelling Inspector Bugfix + Real-Data Landing Showcase (2026-12-02)
+
+- **Critical Bugfix — Live Sentence & Spelling Inspector (`/`, `/api/v1/public/inspect-sentence`):**
+  - Root cause resolved: `LandingDemoSection.tsx` previously posted to relative `/api/landing/analyze` (404 on static Cloudflare Pages) and fell back to `sampleAnalyzer.ts` (which had no spelling engine), causing typos like `"I am eating ricee"` to echo back as `"Corrected"` with a green checkmark.
+  - Built zero-dependency `src/domain/sentenceInspectorEngine.ts` covering spelling typos (`COMMON_TYPO_MAP`, repeated-letter collapse, Damerau-Levenshtein distance-1), subject-verb agreement, prepositions, articles, past-tense & coordinated verbs (`Yesterday I eat rice and go to office` → `Yesterday I ate rice and went to the office.`), Bangla-L1 interference, LCS `computeWordDiff`, dynamic rotating example chips, and `mergeGeminiWithDeterministicInspection` (guaranteeing LLMs can never pass an unedited typo as Clean).
+  - Connected `LandingDemoSection.tsx` to `POST /api/v1/public/inspect-sentence` via `resolveApiUrl` (with 5.5s timeout + instant deterministic fallback), rendering safe JSX word-level diffs (`ricee` rose strikethrough → `rice.` emerald), bilingual `EN + বাংলা` explanations, natural alternatives, `"Next Examples"` rotation, and a 1-click **"Practice Similar Sentences →"** CTA.
+  - Added rate-limited (`30 req/min`) `POST /api/v1/public/inspect-sentence` + XML-delimiter prompt isolation in both Cloudflare Worker (`worker/routes/prd90Routes.ts`, `worker/index.ts`) and Express (`server/prd90Routes.ts`, `server.ts`, `server/geminiSampleAnalyze.ts`).
+- **Real Live-Data Landing Showcase (`/`, `/api/v1/public/live-showcase`):**
+  - Built `src/domain/liveShowcaseEngine.ts` and `src/components/landing/LivePlatformShowcaseSection.tsx` hydrated from `GET /api/v1/public/live-showcase` (parameterized D1 `COUNT(*)` queries + verified catalog floor — zero fake user counts or testimonials).
+  - Displays real platform counts (`8` Supported Languages, verified Curriculum Lessons, `31` Interactive Learning Games, Immersion Stories & Drops), interactive **"Fresh Sentence of the Day"** with Web Speech TTS + Bangla meaning + rotation, and interactive **"Word of the Moment"** with IPA, audio, English/বাংলা meaning, and complete bilingual example sentences.
+  - Added `?lang=` query alias on `/api/v1/fresh/sentences` & `/api/v1/fresh/stories` and bumped PWA Service Worker cache to `2026-12-02-v10-inspector-live` (`linguaverse-shell-v10`, `linguaverse-fonts-v10`).
+- **Verified Gate Results:**
+  - `npm run lint` (`tsc --noEmit`): **PASS (`0` errors)**.
+  - `npm test`: **301 / 301 PASS** (`0` fail, `13` suites), including `src/domain/sentenceInspectorEngine.test.ts` and Worker parity tests for `POST /api/v1/public/inspect-sentence` (`"I am eating ricee"`) & `GET /api/v1/public/live-showcase`.
+  - `npm run verify:db`: **PASS** (`70` tables, `7` migrations, `100%` schema parity, `0` FK violations).
+  - Playwright Headless Chromium E2E & Visual Audit: Desktop `1440×900` & Mobile `390×844` verified `"I am eating ricee"` → `"I am eating rice."` with exact word-level diff & বাংলা explanation, `"Yesterday I eat rice and go to office"` → `"Yesterday I ate rice and went to the office."`, Live Showcase rotation, `0px` horizontal overflow, and `0` application console errors.
+  - `VITE_API_BASE_URL=https://linguaverse-ai-api-prod.uttombarmon45.workers.dev npm run build:all`: **PASS** (`dist/` + `dist-admin/`), bundle & server secret scan **CLEAN**.
+- **Deployment Command:** Run `CLOUDFLARE_API_TOKEN="<your-token>" bash scripts/deploy-production.sh production` from your terminal to deploy the Cloudflare Worker, Learner Pages (`dist/`), and Admin Pages (`dist-admin/`).
+
+---
+
+## Phase 9 — 20-Point Production Security Shield & Million-User High-Scale Architecture Overhaul (2026-12-03)
+
+- **High-Scale Cloudflare Edge Architecture:**
+  - Added multi-tier `LINGUAVERSE_KV` edge caching (`60s–120s` TTL, `Cache-Control: public, max-age=30, s-maxage=60, stale-while-revalidate=300`, `X-LV-Edge-Cache: HIT|MISS`) to `/api/v1/public/live-showcase`, public `/api/v1/games`, and public `/api/v1/world` while enforcing strict `no-store` (`X-LV-Edge-Cache: BYPASS-AUTH`) on authenticated learner, auth, submission, and admin calls.
+  - Added instant KV cache invalidation (`invalidatePublicReadCaches`) across admin game creation/updates/cloning and content pipeline publish/daily-drop routes.
+  - Added stateless per-model **Gemini AI Circuit Breaker** (`worker/services/gemini.ts`, 3-failure threshold, 30s cooldown, automatic fallback to `gemini-3.1-flash-lite`) with live status snapshot exposure.
+- **4-Layer 20-Point Production Security Shield:**
+  - **Engine (`src/domain/productionShieldEngine.ts`):** Pure Web-Crypto RFC 6238 TOTP MFA (`generateBase32Secret`, `buildTotpOtpAuthUri`, `generateTotpCode`, `verifyTotpCode`, 6 recovery codes), automated log/audit secret & PII redaction (`redactSensitiveString`, `redactSensitiveObject`), and live 20-point runtime evaluator (`evaluateProductionSecurityShield`).
+  - **Headers, CORS & Build Hygiene:** Added strict `Content-Security-Policy` headers across `public/_headers`, `vite.admin.config.ts`, and `worker/index.ts` (preserving R2 sandbox CSP); enforced explicit `build.sourcemap: false` in both Vite configs (`0` `.map` files); added explicit production/staging `CORS_ALLOWED_ORIGIN` allowlists in `wrangler.toml`; wired audit & telemetry log redaction across Worker & Express; upgraded `scripts/deploy-production.sh` with `.map` gate and SIGPIPE-safe smoke checks; bumped PWA SW cache to `v11`.
+  - **Admin Security Telemetry & TOTP MFA:** Added `GET /api/v1/admin/security-shield/status` and `POST /api/v1/admin/mfa/{setup,verify,disable}` in both Worker & Express, and mounted `<AdminSecurityShieldWidget />` in `src/components/admin/AdminOverviewTab.tsx`.
+- **Verified Gate Results:**
+  - `npm run lint`: **PASS (`0` errors)**
+  - `npm test`: **307 / 307 PASS** (`0` fail, `15` suites), including `src/domain/productionShieldEngine.test.ts` and `worker/workerProductionShield.test.ts`
+  - `npm run verify:db`: **PASS** (`70` tables, `7` migrations, `0` FK violations)
+  - `npm audit --json`: **PASS (`0` vulnerabilities)**
+  - `npm run build:all`: **PASS** (`dist/` + `dist-admin/`, `0` `.map` files, `0` secrets)
+  - Audit report saved to `audit/SECURITY-20-SHIELD-REPORT.md`.

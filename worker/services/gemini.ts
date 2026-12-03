@@ -1,6 +1,10 @@
 import type { WorkerEnv } from '../types';
 import { generateRandomId } from './crypto';
 import { sanitizeAiPromptInput } from '../../src/domain/redTeamSecurityEngine';
+import {
+  redactSensitiveString,
+  type GeminiCircuitSnapshot,
+} from '../../src/domain/productionShieldEngine';
 
 /**
  * Server-side Gemini REST evaluation, audio transcription & TTS for Cloudflare Workers.
@@ -23,7 +27,8 @@ export type WorkerGeminiEndpoint =
   | 'transfer_transcribe'
   | 'transfer_tts'
   | 'replay_ai_assist'
-  | 'replay_practice';
+  | 'replay_practice'
+  | 'fresh_generate';
 
 export interface WorkerGeminiTelemetry {
   correlationId: string;
@@ -67,6 +72,77 @@ export function resolveWorkerGeminiModels(env: WorkerEnv) {
     transcribe: env.GEMINI_TRANSCRIBE_MODEL?.trim() || 'gemini-3.5-transcribe',
     tts: env.GEMINI_TTS_MODEL?.trim() || 'gemini-3.8-flash-lite-tts',
   };
+}
+
+// ============================================================================
+// Stateless Edge AI Circuit Breaker (Protects Worker isolates on upstream 5xx)
+// ============================================================================
+const CIRCUIT_FAILURE_THRESHOLD = 3;
+const CIRCUIT_COOLDOWN_MS = 30_000;
+
+interface CircuitState {
+  consecutiveFailures: number;
+  lastFailureAtMs: number | null;
+  cooldownUntilMs: number | null;
+  totalFailovers: number;
+}
+
+const primaryModelCircuit: CircuitState = {
+  consecutiveFailures: 0,
+  lastFailureAtMs: null,
+  cooldownUntilMs: null,
+  totalFailovers: 0,
+};
+
+function isPrimaryCircuitOpen(nowMs = Date.now()): boolean {
+  if (primaryModelCircuit.cooldownUntilMs === null) return false;
+  if (nowMs >= primaryModelCircuit.cooldownUntilMs) {
+    // Half-open probe allowed
+    return false;
+  }
+  return true;
+}
+
+export function recordPrimaryCircuitFailure(nowMs = Date.now()): void {
+  primaryModelCircuit.consecutiveFailures += 1;
+  primaryModelCircuit.lastFailureAtMs = nowMs;
+  if (primaryModelCircuit.consecutiveFailures >= CIRCUIT_FAILURE_THRESHOLD) {
+    primaryModelCircuit.cooldownUntilMs = nowMs + CIRCUIT_COOLDOWN_MS;
+  }
+}
+
+export function recordPrimaryCircuitSuccess(): void {
+  primaryModelCircuit.consecutiveFailures = 0;
+  primaryModelCircuit.cooldownUntilMs = null;
+}
+
+export function getGeminiCircuitBreakerSnapshot(
+  fallbackModel = 'gemini-3.1-flash-lite',
+  nowMs = Date.now()
+): GeminiCircuitSnapshot {
+  let state: GeminiCircuitSnapshot['state'] = 'closed';
+  if (primaryModelCircuit.cooldownUntilMs !== null) {
+    state = nowMs < primaryModelCircuit.cooldownUntilMs ? 'open' : 'half_open';
+  }
+  return {
+    state,
+    consecutiveFailures: primaryModelCircuit.consecutiveFailures,
+    lastFailureAt: primaryModelCircuit.lastFailureAtMs
+      ? new Date(primaryModelCircuit.lastFailureAtMs).toISOString()
+      : null,
+    cooldownUntil: primaryModelCircuit.cooldownUntilMs
+      ? new Date(primaryModelCircuit.cooldownUntilMs).toISOString()
+      : null,
+    failoverModel: fallbackModel,
+    totalFailovers: primaryModelCircuit.totalFailovers,
+  };
+}
+
+export function resetGeminiCircuitBreaker(): void {
+  primaryModelCircuit.consecutiveFailures = 0;
+  primaryModelCircuit.lastFailureAtMs = null;
+  primaryModelCircuit.cooldownUntilMs = null;
+  primaryModelCircuit.totalFailovers = 0;
 }
 
 function estimateCostUsd(promptTokens: number, completionTokens: number): number {
@@ -305,10 +381,20 @@ export async function callWorkerGeminiJson<T>(
     throw new Error('GEMINI_API_KEY is not configured on the Cloudflare Worker.');
   }
 
+  const hasFallback = Boolean(models.fallback && models.fallback !== models.primary);
+  if (hasFallback && isPrimaryCircuitOpen()) {
+    primaryModelCircuit.totalFailovers += 1;
+    return await invokeSingleGeminiJsonModel<T>(env, apiKey, models.fallback, correlationId, params);
+  }
+
   try {
-    return await invokeSingleGeminiJsonModel<T>(env, apiKey, models.primary, correlationId, params);
+    const res = await invokeSingleGeminiJsonModel<T>(env, apiKey, models.primary, correlationId, params);
+    recordPrimaryCircuitSuccess();
+    return res;
   } catch (primaryErr) {
-    if (models.fallback && models.fallback !== models.primary) {
+    recordPrimaryCircuitFailure();
+    if (hasFallback) {
+      primaryModelCircuit.totalFailovers += 1;
       return await invokeSingleGeminiJsonModel<T>(env, apiKey, models.fallback, correlationId, params);
     }
     throw primaryErr;
@@ -639,7 +725,7 @@ async function logWorkerAiEvent(
         row.completionTokens,
         row.estimatedCostUsd,
         row.errorCode ?? null,
-        row.errorMessage ?? null,
+        row.errorMessage ? redactSensitiveString(row.errorMessage, 240) : null,
         row.userId ?? null,
         row.createdAt
       ),
@@ -657,7 +743,7 @@ async function logWorkerAiEvent(
         row.status,
         row.latencyMs,
         row.errorCode ?? null,
-        row.errorMessage ?? null,
+        row.errorMessage ? redactSensitiveString(row.errorMessage, 240) : null,
         row.userId ?? null,
         row.createdAt
       ),

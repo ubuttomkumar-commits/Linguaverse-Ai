@@ -11,6 +11,7 @@ import {
   type CmsMediaAsset,
 } from '../src/domain/cmsEngine.ts';
 import { verifyImageMagicBytes } from '../src/domain/securityPolicy.ts';
+import { redactSensitiveString } from '../src/domain/productionShieldEngine.ts';
 
 interface ServerAuditRecord {
   id: string;
@@ -391,7 +392,7 @@ export function appendServerAuditLog(input: {
     input.action,
     resourceType || 'system',
     rest.join(':') || input.resource,
-    input.details
+    redactSensitiveString(input.details, 600)
   );
   persistDb(db);
   return rec;

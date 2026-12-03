@@ -4,6 +4,7 @@ import { ArrowRight, Play, ShieldCheck, Sparkles } from 'lucide-react';
 import { PublicHeader } from '../components/layout/PublicHeader';
 import { PublicFooter } from '../components/layout/PublicFooter';
 import { HeroCommunicationCore } from '../components/landing/HeroCommunicationCore';
+import { LivePlatformShowcaseSection } from '../components/landing/LivePlatformShowcaseSection';
 import { LandingStorySections } from '../components/landing/LandingStorySections';
 import { LandingIntelligenceSection } from '../components/landing/LandingIntelligenceSection';
 import { HowItWorksSection } from '../components/landing/HowItWorksSection';
@@ -16,6 +17,11 @@ import { useAuth } from '../context/AuthContext';
 import { useCms } from '../context/CmsContext';
 import { useLandingLiteMode } from '../hooks/useLandingLiteMode';
 import { resolveLandingRoutes } from '../domain/suppliedLandingCopy';
+import {
+  buildLivePlatformShowcase,
+  type LivePlatformShowcasePayload,
+} from '../domain/liveShowcaseEngine';
+import { fetchPublicLiveShowcase } from '../services/prd90Api';
 import { SafeFeatureBoundary } from '../components/common/RootErrorBoundary';
 
 export function LandingPage() {
@@ -24,12 +30,31 @@ export function LandingPage() {
   const { config, trackEvent } = useCms();
   const { liteMode } = useLandingLiteMode();
   const [previewLangCode, setPreviewLangCode] = useState<string>('en');
+  const [liveShowcase, setLiveShowcase] = useState<LivePlatformShowcasePayload>(() =>
+    buildLivePlatformShowcase({ dataSource: 'catalog_snapshot' })
+  );
 
   const routes = resolveLandingRoutes(user, profile);
 
   useEffect(() => {
     trackEvent('page_view', { page: 'landing' });
   }, [trackEvent]);
+
+  useEffect(() => {
+    let active = true;
+    fetchPublicLiveShowcase()
+      .then((payload) => {
+        if (active && payload?.ok) {
+          setLiveShowcase(payload);
+        }
+      })
+      .catch(() => {
+        // Keep verified catalog snapshot cleanly if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleWatchDemo = () => {
     trackEvent('hero_demo_click', { location: 'hero' });
@@ -194,6 +219,11 @@ export function LandingPage() {
           </div>
         </section>
 
+        {/* 1B. Live Verified Curriculum Counts, Fresh Sentence of the Day & Word of the Moment */}
+        <SafeFeatureBoundary fallback={null}>
+          <LivePlatformShowcaseSection showcase={liveShowcase} />
+        </SafeFeatureBoundary>
+
         {/* 2. Problem vs. Solution Split Banner & 5-Node Animated Communication Loop */}
         <SafeFeatureBoundary fallback={null}>
           <LandingStorySections />
@@ -225,7 +255,7 @@ export function LandingPage() {
         {/* 7. Interactive Live Bilingual Sentence Analyzer Sandbox (CMS Controlled) */}
         {config.settings.featureFlags.showLiveDemo && (
           <SafeFeatureBoundary fallback={null}>
-            <LandingDemoSection />
+            <LandingDemoSection liveExamples={liveShowcase.rotatingMistakeExamples} />
           </SafeFeatureBoundary>
         )}
 

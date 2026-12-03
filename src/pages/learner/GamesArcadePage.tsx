@@ -35,6 +35,11 @@ import {
   type LearnerGameCatalogItem,
 } from '../../services/prd90Api';
 import { ConfettiBurst } from '../../components/gamification/ConfettiBurst';
+import { InfiniteSentenceSprintWidget } from '../../components/games/InfiniteSentenceSprintWidget';
+import {
+  computeComboState,
+  resolveAdaptiveDifficultyStage,
+} from '../../domain/infiniteContentEngine';
 import {
   playCelebrationFanfare,
   playCorrectChime,
@@ -119,6 +124,27 @@ export function GamesArcadePage() {
   const activeRealmMeta = useMemo(
     () => LEARNING_WORLD_REALMS.find((r) => r.id === realmFilter) ?? null,
     [realmFilter]
+  );
+
+  const adaptiveStage = useMemo(() => {
+    const avgBest =
+      games.length > 0
+        ? Math.round(
+            games.reduce((acc, g) => acc + g.personalBest.bestAccuracyPercent, 0) /
+              Math.max(1, games.filter((g) => g.personalBest.attempts > 0).length)
+          )
+        : 0;
+    return resolveAdaptiveDifficultyStage(completedSessions, avgBest);
+  }, [completedSessions, games]);
+
+  const activeAnsweredCount = useMemo(
+    () => Object.values(answers).filter((v) => v.trim().length > 0).length,
+    [answers]
+  );
+
+  const liveSessionCombo = useMemo(
+    () => computeComboState(activeAnsweredCount),
+    [activeAnsweredCount]
   );
 
   const handleStartGame = async (gameId: string) => {
@@ -235,10 +261,14 @@ export function GamesArcadePage() {
                   {lang === 'bn' ? `সর্বোচ্চ ${activeGame.maxXpReward} XP` : `Up to ${activeGame.maxXpReward} verified XP`}
                 </p>
               </div>
-              <div className="text-right text-xs text-slate-400">
+              <div className="text-right text-xs text-slate-400 space-y-1">
                 <div className="inline-flex items-center gap-1.5 text-emerald-400">
                   <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                   <span>{lang === 'bn' ? 'সার্ভার-ভেরিফাইড স্কোরিং' : 'Server-Verified Grading'}</span>
+                </div>
+                <div className="font-mono text-[11px] text-cyan-300 tabular-nums">
+                  {lang === 'bn' ? adaptiveStage.labelBn : adaptiveStage.labelEn} ·{' '}
+                  {liveSessionCombo.multiplier}x {lang === 'bn' ? 'ছন্দ' : 'Momentum'}
                 </div>
               </div>
             </div>
@@ -607,6 +637,15 @@ export function GamesArcadePage() {
                         ? `পরবর্তী ফ্রিজের জন্য আরও ${streakProtection.daysUntilNextFreeze}টি সক্রিয় দিন প্রয়োজন।`
                         : `${streakProtection.daysUntilNextFreeze} more verified active day${streakProtection.daysUntilNextFreeze === 1 ? '' : 's'} to earn a freeze.`}
                   </p>
+                  <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5 text-slate-300">
+                    <span>{lang === 'bn' ? 'অ্যাডাপটিভ স্তর' : 'Adaptive Mastery Tier'}</span>
+                    <span className="font-mono font-semibold text-violet-300">
+                      {adaptiveStage.stepNumber}/4
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    {lang === 'bn' ? adaptiveStage.labelBn : adaptiveStage.labelEn}
+                  </p>
                 </div>
                 <div className="mt-4">
                   <Link
@@ -706,6 +745,9 @@ export function GamesArcadePage() {
                 </div>
               </div>
             </div>
+
+            {/* Infinite Auto-Fresh 8-Language Sentence Sprint (Zero Boredom Engine) */}
+            <InfiniteSentenceSprintWidget lang={lang} />
 
             {/* Active Realm Filter Notice */}
             {activeRealmMeta && (
